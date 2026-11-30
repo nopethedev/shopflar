@@ -94,8 +94,38 @@ export class StripeProvider extends PaymentProvider {
     })
     return { id: intent.id, clientSecret: intent.client_secret, status: intent.status }
   }
+  // Hosted Stripe Checkout: Stripe collects the card, handles 3-D Secure and
+  // wallets, then sends the customer back to successUrl. The session id is stored
+  // on the order and re-checked server-side before the order is marked paid.
+  async createCheckoutSession({ amount, currency, orderId, orderNumber, email, successUrl, cancelUrl }) {
+    const stripe = await this.getClient()
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      customer_email: email || undefined,
+      client_reference_id: orderId,
+      line_items: [{
+        quantity: 1,
+        price_data: { currency: currency.toLowerCase(), unit_amount: Math.round(amount * 100), product_data: { name: `Order ${orderNumber}` } }
+      }],
+      metadata: { orderId, orderNumber },
+      payment_intent_data: { metadata: { orderId, orderNumber } },
+      success_url: successUrl,
+      cancel_url: cancelUrl
+    })
+    return { id: session.id, url: session.url }
+  }
   async verifyPayment(reference) {
     const stripe = await this.getClient()
+    if (String(reference).startsWith('cs_')) {
+      const session = await stripe.checkout.sessions.retrieve(reference)
+      return {
+        success: session.payment_status === 'paid',
+        status: session.payment_status,
+        amount: (session.amount_total || 0) / 100,
+        currency: (session.currency || '').toUpperCase(),
+        raw: session
+      }
+    }
     const intent = await stripe.paymentIntents.retrieve(reference)
     return {
       success: intent.status === 'succeeded',
@@ -180,7 +210,7 @@ export class PayPalProvider extends PaymentProvider {
     const data = await res.json()
     return data.access_token
   }
-  async createPaymentIntent({ amount, currency, description, orderId }) {
+  async createPaymentIntent({ amount, currency, description, orderId, returnUrl, cancelUrl }) {
     const token = await this.getAccessToken()
     const baseUrl = await this.getBaseUrl()
     const res = await fetch(`${baseUrl}/v2/checkout/orders`, {
@@ -195,7 +225,8 @@ export class PayPalProvider extends PaymentProvider {
           amount: { currency_code: currency, value: amount.toFixed(2) },
           description: description || 'Order',
           custom_id: orderId
-        }]
+        }],
+        ...(returnUrl ? { application_context: { return_url: returnUrl, cancel_url: cancelUrl || returnUrl, user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING' } } : {})
       })
     })
     const data = await res.json()
