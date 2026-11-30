@@ -3,9 +3,12 @@ import { db } from '@/lib/db'
 import { sendNewsletterWelcome } from '@/lib/email'
 import { generateOrderNumber } from '@/lib/settings'
 import { syncSubscriberToMailchimp } from '@/lib/mailchimp'
+import { clientIp, isRateLimited, tooMany } from '@/lib/rate-limit'
 
 export async function POST(req) {
   try {
+    // Each new subscriber can trigger a welcome email + discount code, so cap abuse per IP
+    if (isRateLimited(`newsletter:ip:${clientIp(req)}`, 6, 60 * 60_000)) return tooMany()
     const { email, name, source } = await req.json()
     if (!email || !email.includes('@')) {
       return NextResponse.json({ error: 'Valid email required' }, { status: 400 })

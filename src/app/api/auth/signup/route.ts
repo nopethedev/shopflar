@@ -5,6 +5,7 @@ import { createSession } from '@/lib/auth'
 import { createVerificationToken, sendVerificationEmail, isVerificationEnforced } from '@/lib/verification'
 import { logEvent } from '@/lib/logs'
 import { z } from 'zod'
+import { clientIp, isRateLimited, tooMany } from '@/lib/rate-limit'
 
 const signupSchema = z.object({
   email: z.string().email(),
@@ -13,6 +14,7 @@ const signupSchema = z.object({
 })
 
 export async function POST(req) {
+  if (isRateLimited(`signup:ip:${clientIp(req)}`, 10, 60 * 60_000)) return tooMany()
   try {
     const body = await req.json()
     const parsed = signupSchema.safeParse(body)

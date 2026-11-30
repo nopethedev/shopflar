@@ -71,9 +71,11 @@ export function AuthForm({ mode, nextUrl, demoCredentials }) {
       initGuestId() // ensure cart guest id exists
       // Admins belong in the admin panel; keep an explicit admin deep link.
       const isAdmin = d.user?.role === 'ADMIN' || d.user?.role === 'SUPER_ADMIN'
+      // Only follow same-site paths ("/x"), never "//evil.com" or absolute URLs
+      const safeNext = typeof nextUrl === 'string' && /^\/(?![/\\])/.test(nextUrl) ? nextUrl : null
       const target = isAdmin
-        ? (nextUrl?.startsWith('/admin') ? nextUrl : '/admin')
-        : (nextUrl || '/account')
+        ? (safeNext?.startsWith('/admin') ? safeNext : '/admin')
+        : (safeNext || '/account')
       router.push(target)
       router.refresh()
     } catch (err) {
