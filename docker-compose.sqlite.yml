@@ -9,7 +9,7 @@ services:
     build:
       context: .
     ports:
-      - "${PORT:-3000}:3000"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-3000}:3000"
     environment:
       DATABASE_URL: ${DATABASE_URL:-file:/data/shopflar.db}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?Set NEXTAUTH_SECRET in .env.docker}

@@ -33,7 +33,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${PORT:-3000}:3000"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-3000}:3000"
     environment:
       # Use a hex password (openssl rand -hex 24) so it needs no URL-encoding.
       DATABASE_URL: postgresql://shopflar:${POSTGRES_PASSWORD}@postgres:5432/shopflar?schema=public
