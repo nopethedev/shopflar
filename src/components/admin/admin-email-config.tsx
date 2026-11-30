@@ -79,7 +79,7 @@ export function AdminEmailConfig({ settings, welcome, configured }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ to: testEmail })
       })
-      const d = await r.json()
+      const d = await r.json().catch(() => ({ error: `Server returned ${r.status} (not JSON) — is the app up to date?` }))
       if (r.ok && d.success) toast.success('Test email sent!', `Check ${testEmail}`)
       else toast.error('Test failed', d.error || 'Check SMTP settings')
     } catch (e) { toast.error('Failed', e.message) }
