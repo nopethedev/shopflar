@@ -11,25 +11,12 @@ import { logEvent } from '@/lib/logs'
 import { sanitizeHtml, sanitizeSectionConfig } from '@/lib/sanitize'
 import { SECTION_CATALOG, defaultConfig, isSectionType } from '@/lib/section-catalog'
 import { applySectionAction, getEditorSections, pageWhere, withDraft } from '@/lib/page-sections'
-import type { VerifiedKey } from './keys'
+import { ToolError, fail, audit, money, type Tool } from './tool-kit'
+import { STORE_TOOLS } from './tools-store'
 
-export type ToolCtx = { key: VerifiedKey }
-export type Tool = {
-  name: string
-  description: string
-  write: boolean
-  schema: z.ZodObject<any>
-  handler: (args: any, ctx: ToolCtx) => Promise<unknown>
-}
-
-class ToolError extends Error {}
-const fail = (msg: string): never => { throw new ToolError(msg) }
-
-const audit = (ctx: ToolCtx, action: string, entity: string, entityId: string | null, metadata: Record<string, unknown>) =>
-  logEvent(action as any, { actorEmail: `mcp:${ctx.key.name}`, entity, entityId, metadata, notify: false })
+export type { Tool, ToolCtx } from './tool-kit'
 
 // ───────────── helpers ─────────────
-const money = z.number().min(0).max(10_000_000)
 const productStatus = z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED'])
 
 async function resolvePage(page: string | undefined) {
@@ -70,7 +57,7 @@ const productView = (p: any) => ({
 const productInclude = { categories: { include: { category: true } }, tags: true, images: { orderBy: { sortOrder: 'asc' as const } }, variants: true }
 
 // ───────────── tools ─────────────
-export const TOOLS: Tool[] = [
+const CORE_TOOLS: Tool[] = [
   // ===== Read =====
   {
     name: 'store_overview', write: false,
@@ -499,6 +486,8 @@ export const TOOLS: Tool[] = [
     }
   }
 ]
+
+export const TOOLS: Tool[] = [...CORE_TOOLS, ...STORE_TOOLS]
 
 export { ToolError }
 export const TOOL_BY_NAME = Object.fromEntries(TOOLS.map(t => [t.name, t]))
