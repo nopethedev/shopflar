@@ -16,7 +16,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getProvider, getCredential } from '@/lib/payments'
-import { markOrderPaid } from '@/lib/services/orders'
+import { markOrderPaid, failOrder } from '@/lib/services/orders'
 
 export async function POST(req) {
   try {
@@ -94,10 +94,7 @@ export async function POST(req) {
         data: { status: 'PAYMENT_PENDING', paymentStatus: 'UNPAID' }
       }).catch(() => {})
     } else if (paymentStatus === 'Failed' || paymentStatus === 'Denied' || paymentStatus === 'Expired') {
-      await db.order.update({
-        where: { id: orderId },
-        data: { status: 'FAILED', paymentStatus: 'UNPAID' }
-      }).catch(() => {})
+      await failOrder(orderId).catch(() => {})
     }
 
     console.log(`[PayPal IPN] Processed: order=${orderId} status=${paymentStatus}`)

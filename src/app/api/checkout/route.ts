@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { absoluteUrlFromEnv } from '@/lib/app-url'
 import { db } from '@/lib/db'
-import { createOrder, markOrderPaid } from '@/lib/services/orders'
+import { createOrder, markOrderPaid, sweepAbandonedOrders, failOrder } from '@/lib/services/orders'
 import { getProvider } from '@/lib/payments'
 import { getSessionUser } from '@/lib/auth'
 import { hashPassword } from '@/lib/password'
@@ -90,6 +90,9 @@ export async function POST(req) {
       phone: data.phone || null
     }
 
+    // Free the stock held by abandoned online checkouts before checking availability
+    await sweepAbandonedOrders().catch(() => {})
+
     const provider = data.paymentProvider || 'cod'
     const order = await createOrder({
       items: data.items,
@@ -155,7 +158,7 @@ export async function POST(req) {
           redirect: session.url
         })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'Stripe error' }, { status: 400 })
       }
     }
@@ -190,7 +193,7 @@ export async function POST(req) {
           redirect: url.toString()
         })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'PayPal error' }, { status: 400 })
       }
     }
@@ -218,7 +221,7 @@ export async function POST(req) {
           redirect: result.redirect
         })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'PayPal error' }, { status: 400 })
       }
     }
@@ -246,7 +249,7 @@ export async function POST(req) {
         await db.order.update({ where: { id: order.id }, data: { paymentRef: ref, paymentProvider: provider } })
         return NextResponse.json({ orderId: order.id, orderNumber: order.orderNumber, provider, redirect })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'Crypto payment error' }, { status: 400 })
       }
     }

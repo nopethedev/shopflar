@@ -13,6 +13,7 @@ import { SECTION_CATALOG, defaultConfig, isSectionType } from '@/lib/section-cat
 import { applySectionAction, getEditorSections, pageWhere, withDraft } from '@/lib/page-sections'
 import { ToolError, fail, audit, money, type Tool } from './tool-kit'
 import { STORE_TOOLS } from './tools-store'
+import { releaseOrderStock } from '@/lib/services/orders'
 
 export type { Tool, ToolCtx } from './tool-kit'
 
@@ -392,6 +393,7 @@ const CORE_TOOLS: Tool[] = [
       if (a.trackingCarrier !== undefined) data.trackingCarrier = a.trackingCarrier
       if (a.internalNote) data.internalNotes = [o.internalNotes, `[MCP ${new Date().toISOString().slice(0, 10)}] ${a.internalNote}`].filter(Boolean).join('\n')
       await db.order.update({ where: { id: o.id }, data })
+      if (a.status === 'CANCELLED' && !['CANCELLED', 'FAILED'].includes(o.status)) await releaseOrderStock(o.id).catch((e) => console.error('Restock failed:', e.message))
       await audit(ctx, 'order.status_changed', 'order', o.id, { orderNumber: o.orderNumber, ...data })
       return { number: o.orderNumber, updated: Object.keys(data) }
     }

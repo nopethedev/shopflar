@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { markOrderPaid } from '@/lib/services/orders'
+import { markOrderPaid, failOrder } from '@/lib/services/orders'
 import { verifyNowWebhook } from '@/lib/payments/crypto'
 
 // NOWPayments IPN. Signature (HMAC-SHA512 over the key-sorted body) must match.
@@ -23,7 +23,7 @@ export async function POST(req) {
         console.warn(`NOWPayments: order ${order.orderNumber} underpaid (${paid} < ${order.total})`)
       }
     } else if (['failed', 'expired', 'refunded'].includes(body.payment_status) && order.paymentStatus !== 'PAID') {
-      await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+      await failOrder(order.id)
     }
     return NextResponse.json({ ok: true })
   } catch (e) {
