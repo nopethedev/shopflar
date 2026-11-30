@@ -24,6 +24,11 @@ jobs:
   test:
     name: Build & smoke test (PostgreSQL)
     runs-on: ubuntu-latest
+    # Job-level so every `docker compose` step (exec, logs, down) can interpolate them.
+    env:
+      SHOPFLAR_IMAGE: shopflar:ci
+      POSTGRES_PASSWORD: ci-postgres-password
+      NEXTAUTH_SECRET: ci-nextauth-secret-ci-nextauth-secret
     steps:
       - uses: actions/checkout@v4
 
@@ -39,10 +44,6 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Start the Postgres stack
-        env:
-          SHOPFLAR_IMAGE: shopflar:ci
-          POSTGRES_PASSWORD: ci-postgres-password
-          NEXTAUTH_SECRET: ci-nextauth-secret-ci-nextauth-secret
         run: docker compose up -d
 
       - name: Wait for a healthy app
