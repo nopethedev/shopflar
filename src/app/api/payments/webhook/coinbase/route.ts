@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { markOrderPaid } from '@/lib/services/orders'
+import { markOrderPaid, failOrder } from '@/lib/services/orders'
 import { fetchCoinbaseCharge, verifyCoinbaseWebhook } from '@/lib/payments/crypto'
 
 // Coinbase Commerce webhook. The signature is verified, then the charge is
@@ -23,7 +23,7 @@ export async function POST(req) {
       }
     } else if (code && type === 'charge:failed') {
       const order = await db.order.findFirst({ where: { paymentRef: code, paymentStatus: { not: 'PAID' } } })
-      if (order) await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+      if (order) await failOrder(order.id)
     }
     return NextResponse.json({ ok: true })
   } catch (e) {

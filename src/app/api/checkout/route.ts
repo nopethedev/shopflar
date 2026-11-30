@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
+import { absoluteUrlFromEnv } from '@/lib/app-url'
 import { db } from '@/lib/db'
-import { createOrder, markOrderPaid } from '@/lib/services/orders'
+import { createOrder, markOrderPaid, sweepAbandonedOrders, failOrder } from '@/lib/services/orders'
 import { getProvider } from '@/lib/payments'
 import { getSessionUser } from '@/lib/auth'
 import { hashPassword } from '@/lib/password'
@@ -89,6 +90,9 @@ export async function POST(req) {
       phone: data.phone || null
     }
 
+    // Free the stock held by abandoned online checkouts before checking availability
+    await sweepAbandonedOrders().catch(() => {})
+
     const provider = data.paymentProvider || 'cod'
     const order = await createOrder({
       items: data.items,
@@ -125,29 +129,36 @@ export async function POST(req) {
       })
     }
 
-    // For Stripe, create payment intent
+    const base = absoluteUrlFromEnv()
+    const successUrl = (prov) => `${base}/checkout/success?order=${order.id}&provider=${prov}`
+
+    // Stripe: hosted Checkout (card, wallets, 3-D Secure). The customer pays on
+    // Stripe and returns to the success page, which confirms it server-side;
+    // the webhook (/api/payments/webhook/stripe) is the safety net.
     if (provider === 'stripe') {
       try {
-        const stripe = getProvider('stripe')
-        const intent = await stripe.createPaymentIntent({
+        const stripe: any = getProvider('stripe')
+        const session = await stripe.createCheckoutSession({
           amount: order.total,
           currency: order.currency,
           orderId: order.id,
-          metadata: { orderNumber: order.orderNumber, email: order.email }
+          orderNumber: order.orderNumber,
+          email: order.email,
+          successUrl: successUrl('stripe'),
+          cancelUrl: `${base}/checkout`
         })
         await db.order.update({
           where: { id: order.id },
-          data: { paymentRef: intent.id }
+          data: { paymentRef: session.id, paymentProvider: 'stripe' }
         })
         return NextResponse.json({
           orderId: order.id,
           orderNumber: order.orderNumber,
           provider: 'stripe',
-          clientSecret: intent.clientSecret,
-          paymentIntentId: intent.id
+          redirect: session.url
         })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'Stripe error' }, { status: 400 })
       }
     }
@@ -155,16 +166,18 @@ export async function POST(req) {
     // For PayPal, create PayPal order and return approval URL
     if (provider === 'paypal') {
       try {
-        const paypal = getProvider('paypal')
+        const paypal: any = getProvider('paypal')
         const result = await paypal.createPaymentIntent({
           amount: order.total,
           currency: order.currency,
           description: `Order ${order.orderNumber}`,
-          orderId: order.id
+          orderId: order.id,
+          returnUrl: successUrl('paypal'),
+          cancelUrl: `${base}/checkout`
         })
         await db.order.update({
           where: { id: order.id },
-          data: { paymentRef: result.id }
+          data: { paymentRef: result.id, paymentProvider: 'paypal' }
         })
         const approveLink = result.links?.find(l => l.rel === 'approve')
         if (!approveLink) {
@@ -180,7 +193,7 @@ export async function POST(req) {
           redirect: url.toString()
         })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'PayPal error' }, { status: 400 })
       }
     }
@@ -208,7 +221,7 @@ export async function POST(req) {
           redirect: result.redirect
         })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'PayPal error' }, { status: 400 })
       }
     }
@@ -236,7 +249,7 @@ export async function POST(req) {
         await db.order.update({ where: { id: order.id }, data: { paymentRef: ref, paymentProvider: provider } })
         return NextResponse.json({ orderId: order.id, orderNumber: order.orderNumber, provider, redirect })
       } catch (e) {
-        await db.order.update({ where: { id: order.id }, data: { status: 'FAILED' } })
+        await failOrder(order.id)
         return NextResponse.json({ error: e.message || 'Crypto payment error' }, { status: 400 })
       }
     }

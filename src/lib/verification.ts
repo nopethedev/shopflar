@@ -115,3 +115,25 @@ export async function consumeVerificationToken(token, type = VERIFICATION_TYPE) 
   await db.verificationToken.deleteMany({ where: { userId: record.userId, type } })
   return user
 }
+
+
+export const PASSWORD_RESET_TYPE = 'password_reset'
+
+export async function sendPasswordResetEmail(user, token) {
+  const appUrl = await getAppUrl()
+  const link = `${appUrl}/reset-password?token=${token}`
+  const name = user.name || user.email.split('@')[0]
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+      <h1 style="color: #1a1a1a;">Reset your password</h1>
+      <p>Hi ${name},</p>
+      <p>We received a request to reset the password for your account. Click the button below to choose a new one.</p>
+      <div style="text-align: center; margin: 28px 0;">
+        <a href="${link}" style="display: inline-block; background: #1a1a1a; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600;">Choose a new password</a>
+      </div>
+      <p style="word-break: break-all; background: #f5f5f5; padding: 12px; border-radius: 8px; font-size: 13px;"><a href="${link}" style="color: #0066cc;">${link}</a></p>
+      <p style="margin-top: 24px; color: #999; font-size: 12px;">This link expires in 24 hours and can only be used once. If you didn't ask for this, you can safely ignore this email — your password won't change.</p>
+    </div>
+  `
+  return await sendEmail({ to: user.email, subject: 'Reset your password', html })
+}

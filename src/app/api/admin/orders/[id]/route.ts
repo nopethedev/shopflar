@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
 import { logEvent } from '@/lib/logs'
+import { releaseOrderStock } from '@/lib/services/orders'
 
 export async function PATCH(req, { params }) {
   params = await params
@@ -17,12 +18,12 @@ export async function PATCH(req, { params }) {
     if (body.paymentStatus) data.paymentStatus = body.paymentStatus
     if (body.status === 'SHIPPED' && body.trackingNumber) data.fulfillmentStatus = 'FULFILLED'
     if (body.status === 'DELIVERED') data.fulfillmentStatus = 'FULFILLED'
-    if (body.status === 'CANCELLED') data.paymentStatus = 'REFUNDED'
-
     const previous = await db.order.findUnique({
       where: { id: params.id },
-      select: { status: true, orderNumber: true }
+      select: { status: true, orderNumber: true, paymentStatus: true }
     })
+    // Cancelling a paid order marks it refunded; an unpaid one was never charged, so leave it unpaid
+    if (body.status === 'CANCELLED' && previous?.paymentStatus === 'PAID') data.paymentStatus = 'REFUNDED'
 
     // Cancelled/refunded orders must never be marked as fulfilled, even if a
     // stale admin tab still shows a bulk action for them.
@@ -33,6 +34,12 @@ export async function PATCH(req, { params }) {
       )
     }
     const updated = await db.order.update({ where: { id: params.id }, data })
+
+    // Cancelling/failing an order puts its stock (and discount use) back — once, on the transition
+    const RELEASED = ['CANCELLED', 'FAILED']
+    if (body.status && RELEASED.includes(body.status) && previous && !RELEASED.includes(previous.status)) {
+      await releaseOrderStock(params.id).catch((e) => console.error('Restock failed:', e.message))
+    }
 
     if (body.status && previous && previous.status !== body.status) {
       await logEvent('order.status_changed', {

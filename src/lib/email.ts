@@ -46,7 +46,11 @@ async function getSmtpConfig() {
     host,
     port,
     auth: { user, pass },
-    tls: { rejectUnauthorized: true }
+    tls: { rejectUnauthorized: true },
+    // Fail fast on a dead/blocked SMTP host instead of hanging the request
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 30000
   }
 
   if (securityMode === 'ssl') {

@@ -5,12 +5,12 @@ import { db } from '../db'
 import { generateOrderNumber } from '../settings'
 import { logEvent } from '../logs'
 
-export async function calculateOrder({ items, discountCode, shippingMethodId, country, region }) {
+export async function calculateOrder({ items, discountCode, shippingMethodId, country, region, customerEmail = null, userId = null }) {
   // 1. Resolve product prices from DB (never trust client)
   const productIds = [...new Set(items.map(it => it.productId))]
   const products = await db.product.findMany({
     where: { id: { in: productIds } },
-    include: { variants: true }
+    include: { variants: true, images: { take: 1, orderBy: { sortOrder: 'asc' } } }
   })
   const productMap = new Map(products.map(p => [p.id, p]))
 
@@ -20,15 +20,18 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
     const product = productMap.get(it.productId)
     if (!product) throw new Error(`Product not found: ${it.productId}`)
     if (product.status !== 'PUBLISHED') throw new Error(`Product not available: ${product.name}`)
-    if (product.isOutOfStock) throw new Error(`Product out of stock: ${product.name}`)
+    const hasVariants = product.variants.length > 0
+    if (hasVariants && !it.variantId) throw new Error(`Please choose an option for ${product.name}`)
+    // Products with variants are sold per variant, so the product-level flag doesn't apply
+    if (!it.variantId && product.isOutOfStock) throw new Error(`Product out of stock: ${product.name}`)
 
     let unitPrice = product.price
     let variant = null
     if (it.variantId) {
       variant = product.variants.find(v => v.id === it.variantId)
-      if (!variant) throw new Error(`Variant not found for ${product.name}`)
+      if (!variant || variant.isActive === false) throw new Error(`Variant not available for ${product.name}`)
       if (variant.price != null) unitPrice = variant.price
-      if (variant.inventoryQty < it.quantity) {
+      if (product.trackInventory && variant.inventoryQty < it.quantity) {
         throw new Error(`Insufficient stock for ${product.name} (${variant.name})`)
       }
     } else if (product.trackInventory && product.inventoryQty < it.quantity) {
@@ -44,7 +47,9 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
       variantName: variant?.name,
       price: unitPrice,
       quantity: it.quantity,
-      imageUrl: product.images?.[0]?.url || null
+      imageUrl: product.images?.[0]?.url || null,
+      track: !!product.trackInventory,
+      lowStockThreshold: product.lowStockThreshold ?? 5
     })
   }
 
@@ -59,6 +64,16 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
     if (d.startDate && d.startDate > now) throw new Error('Discount not yet active')
     if (d.endDate && d.endDate < now) throw new Error('Discount expired')
     if (d.usageLimit != null && d.usedCount >= d.usageLimit) throw new Error('Discount usage limit reached')
+    if (d.perCustomerLimit != null && (customerEmail || userId)) {
+      const used = await db.order.count({
+        where: {
+          discountCode: d.code,
+          status: { notIn: ['CANCELLED', 'FAILED'] },
+          OR: [...(customerEmail ? [{ email: String(customerEmail).toLowerCase().trim() }] : []), ...(userId ? [{ userId }] : [])]
+        }
+      })
+      if (used >= d.perCustomerLimit) throw new Error('You have already used this discount code')
+    }
     if (d.minOrderAmount && subtotal < d.minOrderAmount) {
       throw new Error(`Minimum order amount of ${d.minOrderAmount} required`)
     }
@@ -99,13 +114,10 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
 
   // 4. Tax calculation (server-side)
   let taxRate = 0
-  const taxConfig = await db.taxRate.findFirst({
-    where: {
-      country,
-      region: region || null,
-      isActive: true
-    }
-  })
+  // A state/region-specific rate wins; otherwise fall back to the country-wide rate
+  const taxConfig =
+    (region ? await db.taxRate.findFirst({ where: { country, region, isActive: true } }) : null) ||
+    await db.taxRate.findFirst({ where: { country, region: null, isActive: true } })
   if (taxConfig) taxRate = taxConfig.rate
   const taxableAmount = Math.max(0, subtotal - discountAmount)
   const taxTotal = +(taxableAmount * (taxRate / 100)).toFixed(2)
@@ -133,7 +145,9 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
     discountCode,
     shippingMethodId,
     country: shippingAddress.country,
-    region: shippingAddress.state
+    region: shippingAddress.state,
+    customerEmail: customer.email,
+    userId: customer.userId || null
   })
 
   // ============ Sale limit check ============
@@ -143,7 +157,16 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
     throw new Error('Sale limit reached. New orders are temporarily disabled.')
   }
 
-  const order = await db.order.create({
+  const { getStoreSettings } = await import('../settings')
+  const currency = ((await getStoreSettings()).currency || 'USD').toUpperCase()
+
+  // Reserve stock atomically BEFORE creating the order so two shoppers can't
+  // both buy the last unit (rolled back if the order can't be created).
+  const lowStockEvents = await reserveStock(calc.items)
+
+  let order
+  try {
+  order = await db.order.create({
     data: {
       orderNumber: generateOrderNumber(),
       email: customer.email,
@@ -155,7 +178,7 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
       shippingTotal: calc.shippingTotal,
       taxTotal: calc.taxTotal,
       total: calc.total,
-      currency: 'USD',
+      currency,
       discountCode: calc.discountCode,
       shippingMethod: calc.shippingMethod?.name || null,
       paymentProvider,
@@ -176,6 +199,11 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
     },
     include: { items: true }
   })
+  } catch (e) {
+    await releaseStock(calc.items)
+    throw e
+  }
+  for (const ev of lowStockEvents) await logEvent('stock.low', ev)
 
   // Record discount usage
   if (calc.appliedDiscount) {
@@ -292,53 +320,6 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
   } catch (e) {
     console.error('Mystery crate expansion failed:', e.message)
     // Don't fail the order if mystery crate expansion fails
-  }
-
-  // Decrement inventory (and raise a stock.low event when a product crosses
-  // its low-stock threshold — but only on the crossing, to avoid spam)
-  for (const it of calc.items) {
-    if (it.variantId) {
-      const before = await db.productVariant.findUnique({
-        where: { id: it.variantId },
-        include: { product: { select: { lowStockThreshold: true } } }
-      }).catch(() => null)
-      await db.productVariant.update({
-        where: { id: it.variantId },
-        data: { inventoryQty: { decrement: it.quantity } }
-      })
-      if (before) {
-        const remaining = before.inventoryQty - it.quantity
-        const threshold = before.product?.lowStockThreshold ?? 5
-        if (before.inventoryQty > threshold && remaining <= threshold) {
-          await logEvent('stock.low', {
-            entity: 'variant', entityId: it.variantId,
-            metadata: { product: it.name, variant: it.variantName || '—', remaining }
-          })
-        }
-      }
-    } else {
-      const before = await db.product.findUnique({
-        where: { id: it.productId },
-        select: { inventoryQty: true, lowStockThreshold: true }
-      }).catch(() => null)
-      await db.product.update({
-        where: { id: it.productId },
-        data: {
-          inventoryQty: { decrement: it.quantity },
-          isOutOfStock: false
-        }
-      })
-      const p = await db.product.findUnique({ where: { id: it.productId } })
-      if (p && p.inventoryQty <= 0) {
-        await db.product.update({ where: { id: it.productId }, data: { isOutOfStock: true } })
-      }
-      if (before && p && before.inventoryQty > before.lowStockThreshold && p.inventoryQty <= before.lowStockThreshold) {
-        await logEvent('stock.low', {
-          entity: 'product', entityId: it.productId,
-          metadata: { product: it.name, remaining: p.inventoryQty }
-        })
-      }
-    }
   }
 
   // ============ Order placed event (activity log + Discord) ============
@@ -554,4 +535,99 @@ export async function updateOrderStatus(orderId, status, extra = {}) {
   })
 
   return updated
+}
+
+
+// ============ Stock helpers ============
+type StockLine = { productId: string; variantId?: string | null; quantity: number; name: string; variantName?: string | null; track?: boolean; lowStockThreshold?: number }
+
+/** Atomically take stock (conditional decrement). Throws — after undoing — if any line can't be covered. */
+async function reserveStock(items: StockLine[]) {
+  const done: StockLine[] = []
+  const events: any[] = []
+  try {
+    for (const it of items) {
+      if (!it.track) continue
+      const before = it.variantId
+        ? (await db.productVariant.findUnique({ where: { id: it.variantId }, select: { inventoryQty: true } }))?.inventoryQty
+        : (await db.product.findUnique({ where: { id: it.productId }, select: { inventoryQty: true } }))?.inventoryQty
+      const r = it.variantId
+        ? await db.productVariant.updateMany({ where: { id: it.variantId, inventoryQty: { gte: it.quantity } }, data: { inventoryQty: { decrement: it.quantity } } })
+        : await db.product.updateMany({ where: { id: it.productId, inventoryQty: { gte: it.quantity } }, data: { inventoryQty: { decrement: it.quantity } } })
+      if (r.count === 0) throw new Error(`Insufficient stock for ${it.name}${it.variantName ? ` (${it.variantName})` : ''}`)
+      done.push(it)
+      const remaining = (before ?? it.quantity) - it.quantity
+      if (!it.variantId && remaining <= 0) await db.product.update({ where: { id: it.productId }, data: { isOutOfStock: true } })
+      const threshold = it.lowStockThreshold ?? 5
+      if (before != null && before > threshold && remaining <= threshold) {
+        events.push({ entity: it.variantId ? 'variant' : 'product', entityId: it.variantId || it.productId, metadata: { product: it.name, variant: it.variantName || undefined, remaining } })
+      }
+    }
+  } catch (e) {
+    await releaseStock(done)
+    throw e
+  }
+  return events
+}
+
+/** Give stock back (undo of reserveStock). Only lines that were tracked. */
+async function releaseStock(items: StockLine[]) {
+  for (const it of items) {
+    if (!it.track) continue
+    if (it.variantId) {
+      await db.productVariant.update({ where: { id: it.variantId }, data: { inventoryQty: { increment: it.quantity } } }).catch(() => {})
+    } else {
+      await db.product.update({ where: { id: it.productId }, data: { inventoryQty: { increment: it.quantity }, isOutOfStock: false } }).catch(() => {})
+    }
+  }
+}
+
+/**
+ * Return an order's stock (and its discount-code use) to the shop — call when an order is
+ * cancelled or fails/abandons payment. Callers must only call it on the transition INTO
+ * CANCELLED/FAILED so it is never applied twice. Mystery-crate bonus items (price 0) were
+ * never deducted, so they are skipped.
+ */
+export async function releaseOrderStock(orderId: string) {
+  const order = await db.order.findUnique({ where: { id: orderId }, include: { items: true } })
+  if (!order) return
+  const products = await db.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, trackInventory: true } })
+  const tracked = new Map(products.map(p => [p.id, p.trackInventory]))
+  await releaseStock(order.items.filter(i => i.price > 0 || !/\(Mystery Crate/.test(i.name)).map(i => ({
+    productId: i.productId, variantId: i.variantId, quantity: i.quantity, name: i.name, track: tracked.get(i.productId) !== false
+  })))
+  const usage = await db.discountUsage.findMany({ where: { orderId } })
+  for (const u of usage) {
+    await db.discount.update({ where: { id: u.discountId }, data: { usedCount: { decrement: 1 } } }).catch(() => {})
+  }
+  if (usage.length) await db.discountUsage.deleteMany({ where: { orderId } })
+}
+
+/** Abandoned online checkouts (never paid) hold stock; free it after a few hours. Cheap, called lazily. */
+let lastSweep = 0
+export async function sweepAbandonedOrders(maxAgeHours = 3) {
+  if (Date.now() - lastSweep < 10 * 60_000) return 0
+  lastSweep = Date.now()
+  const cutoff = new Date(Date.now() - maxAgeHours * 3600_000)
+  const stale = await db.order.findMany({
+    where: { status: 'PAYMENT_PENDING', paymentStatus: 'UNPAID', createdAt: { lt: cutoff }, paymentProvider: { notIn: ['cod', 'crypto_manual'] } },
+    select: { id: true }, take: 50
+  })
+  let n = 0
+  for (const o of stale) {
+    // The status guard makes this a once-only transition even with concurrent sweeps
+    const r = await db.order.updateMany({ where: { id: o.id, status: 'PAYMENT_PENDING' }, data: { status: 'FAILED' } })
+    if (r.count) { await releaseOrderStock(o.id); n++ }
+  }
+  return n
+}
+
+/** Mark an unpaid order FAILED and give its stock back. Does nothing for paid/cancelled/failed orders. */
+export async function failOrder(orderId: string) {
+  const r = await db.order.updateMany({
+    where: { id: orderId, paymentStatus: { not: 'PAID' }, status: { notIn: ['FAILED', 'CANCELLED', 'REFUNDED'] } },
+    data: { status: 'FAILED' }
+  })
+  if (r.count) await releaseOrderStock(orderId).catch((e) => console.error('Restock failed:', e.message))
+  return r.count > 0
 }

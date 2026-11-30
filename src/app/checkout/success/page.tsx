@@ -3,6 +3,7 @@ import { getStoreSettings } from '@/lib/settings'
 import { getDiceConfig, isDiceEligibleOrder } from '@/lib/dice'
 import { StorefrontLayout } from '@/components/storefront/storefront-layout'
 import { MysteryReveal, DiceGame } from '@/components/storefront/order-extras'
+import { PaymentConfirm } from '@/components/storefront/payment-confirm'
 import { CheckCircle2, Package, Truck, ArrowRight } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -26,6 +27,7 @@ export default async function SuccessPage({ searchParams }) {
 
   let reveals = []
   try { reveals = JSON.parse(order.mysteryReveals || '[]') } catch { reveals = [] }
+  const fromOnlinePayment = ['stripe', 'paypal'].includes(String(sp.provider))
   const showDice = diceConfig.enabled && order.total > 0 && isDiceEligibleOrder(order)
 
   return (
@@ -45,6 +47,8 @@ export default async function SuccessPage({ searchParams }) {
             A confirmation email has been sent to <span className="font-medium text-foreground">{order.email}</span>
           </p>
         </div>
+
+        {fromOnlinePayment && <PaymentConfirm orderId={order.id} provider={String(sp.provider)} paid={order.paymentStatus === 'PAID'} />}
 
         {reveals.length > 0 && <MysteryReveal reveals={reveals} />}
 

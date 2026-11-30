@@ -5,6 +5,7 @@ import { createSession } from '@/lib/auth'
 import { isVerificationEnforced } from '@/lib/verification'
 import { demoGuard } from '@/lib/demo'
 import { z } from 'zod'
+import { clientIp, isRateLimited, tooMany } from '@/lib/rate-limit'
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -21,6 +22,8 @@ export async function POST(req) {
     // Demo databases reset after a period of inactivity, including the demo admin.
     await demoGuard()
     const email = parsed.data.email.toLowerCase().trim()
+    // Slow down password guessing: per account and per IP
+    if (isRateLimited(`login:email:${email}`, 10, 10 * 60_000) || isRateLimited(`login:ip:${clientIp(req)}`, 40, 10 * 60_000)) return tooMany()
     const user = await db.user.findUnique({ where: { email } })
     if (!user || !user.passwordHash) {
       return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 })
