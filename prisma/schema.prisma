@@ -32,6 +32,63 @@ model User {
   wishlist       WishlistItem[]
   discountUsage  DiscountUsage[]
   verificationTokens VerificationToken[]
+  // ---- Customer profile (CRM) ----
+  adminNotes     String?
+  // Denormalised purchase stats, kept current by lib/services/customers.ts
+  totalSpent     Float     @default(0)
+  orderCount     Int       @default(0)
+  lastOrderAt    DateTime?
+  country        String?
+  loyaltyPoints  Int       @default(0)
+  referralCode   String?   @unique
+  referredById   String?
+  customerTags   CustomerTag[]
+  loyaltyLedger  LoyaltyTransaction[]
+  referralsMade  Referral[] @relation("ReferralReferrer")
+
+  @@index([role, totalSpent])
+}
+
+model CustomerTag {
+  id        String   @id @default(cuid())
+  userId    String
+  tag       String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tag])
+  @@index([tag])
+  @@map("customer_tags")
+}
+
+model LoyaltyTransaction {
+  id        String   @id @default(cuid())
+  userId    String
+  points    Int      // positive = earned, negative = spent / reversed
+  reason    String   // order | refund | redeem | referral | manual | flow
+  orderId   String?
+  note      String?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("loyalty_transactions")
+}
+
+model Referral {
+  id            String    @id @default(cuid())
+  referrerId    String
+  refereeEmail  String
+  orderId       String?   @unique
+  status        String    @default("pending") // pending | completed | cancelled
+  rewardPoints  Int       @default(0)
+  createdAt     DateTime  @default(now())
+  completedAt   DateTime?
+  referrer      User      @relation("ReferralReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
+
+  @@index([referrerId])
+  @@index([refereeEmail])
+  @@map("referrals")
 }
 
 // One-time tokens for email verification (and future password resets).
@@ -111,6 +168,7 @@ model Product {
   featured       Boolean  @default(false)
   sku            String?
   barcode        String?
+  vendor         String?
   price          Float
   compareAtPrice Float?
   costPrice      Float?
@@ -158,6 +216,7 @@ model Product {
   @@map("products")
   @@index([status])
   @@index([featured])
+  @@index([sku])
 }
 
 model ProductCategory {
@@ -202,12 +261,15 @@ model ProductVariant {
   weight       Float?
   barcode      String?
   isActive     Boolean @default(true)
+  lowStockThreshold Int?   // null = inherit the product threshold
   product      Product @relation(fields: [productId], references: [id], onDelete: Cascade)
   cartItems    CartItem[]
   orderItems   OrderItem[]
   printifyLink PrintifyVariantLink?
 
   @@map("product_variants")
+  @@index([productId])
+  @@index([sku])
 }
 
 model ProductReview {
@@ -232,12 +294,20 @@ model Cart {
   id        String   @id @default(cuid())
   userId    String?  @unique
   guestId   String?  @unique
+  // Abandoned-checkout recovery
+  email     String?
+  subtotal  Float    @default(0)
+  recoveryToken String? @unique
+  abandonedAt   DateTime?  // set when the cart.abandoned event fired
+  recoveredAt   DateTime?  // shopper came back via the recovery link
+  convertedAt   DateTime?  // an order was placed from this cart
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   items     CartItem[]
 
   @@map("carts")
+  @@index([updatedAt])
 }
 
 model CartItem {
@@ -290,6 +360,9 @@ model Order {
   diceTarget      Int?      // winning number at roll time
   diceWon         Boolean   @default(false)
   diceCouponCode  String?   // coupon issued on a win
+  tags            String?   // JSON array of order tags
+  refundedTotal   Float     @default(0)
+  cancelledAt     DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -297,11 +370,16 @@ model Order {
   items           OrderItem[]
   payments        Payment[]
   discountUsage   DiscountUsage[]
+  refunds         Refund[]
+  shipments       Shipment[]
+  events          OrderEvent[]
 
   @@map("orders")
   @@index([status])
   @@index([email])
   @@index([userId])
+  @@index([createdAt])
+  @@index([paymentStatus, createdAt])
 }
 
 model OrderItem {
@@ -315,11 +393,15 @@ model OrderItem {
   price       Float
   quantity    Int
   imageUrl    String?
+  fulfilledQty Int    @default(0)
+  refundedQty  Int    @default(0)
   order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
   variant     ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@map("order_items")
+  @@index([orderId])
+  @@index([productId])
 }
 
 model Payment {
@@ -352,7 +434,12 @@ model Discount {
   perCustomerLimit Int?
   usedCount       Int      @default(0)
   isActive        Boolean  @default(true)
-  source          String   @default("manual") // manual | dice | newsletter
+  source          String   @default("manual") // manual | dice | newsletter | loyalty | flow | campaign
+  // Scope: which products the discount applies to
+  appliesTo       String   @default("all") // all | products | categories
+  productIds      String?  // JSON array (appliesTo=products)
+  categoryIds     String?  // JSON array (appliesTo=categories)
+  customerEmail   String?  // restrict to one customer (loyalty / flow coupons)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   usage          DiscountUsage[]
@@ -432,6 +519,9 @@ model NewsletterCampaign {
   clickUrl        String?  // where the image links to (mode=image)
   imageAlt        String?
   accentColor     String   @default("#1a1a1a") // header / button color
+  audience        String   @default("subscribers") // subscribers | segment
+  segmentId       String?
+  scheduledAt     DateTime?
   status          String   @default("draft") // draft | sending | sent | partial | failed
   totalRecipients Int      @default(0)
   sentCount       Int      @default(0)
@@ -535,6 +625,8 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@map("audit_logs")
+  @@index([createdAt])
+  @@index([entity, entityId])
 }
 
 // ============ CUSTOM PAGES (site builder) ============
@@ -678,4 +770,208 @@ model EmailLog {
   createdAt   DateTime @default(now())
 
   @@map("email_logs")
+}
+
+
+// ============ ORDER OPERATIONS ============
+
+model OrderEvent {
+  id         String   @id @default(cuid())
+  orderId    String
+  type       String   // note | status | payment | refund | fulfillment | email | flow | system
+  message    String
+  actorEmail String?
+  metadata   String?
+  createdAt  DateTime @default(now())
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_events")
+}
+
+model Refund {
+  id          String   @id @default(cuid())
+  orderId     String
+  amount      Float
+  reason      String?
+  restock     Boolean  @default(false)
+  lines       String?  // JSON [{orderItemId, quantity}]
+  provider    String?
+  providerRef String?
+  status      String   @default("succeeded") // succeeded | failed
+  actorEmail  String?
+  createdAt   DateTime @default(now())
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("refunds")
+}
+
+model Shipment {
+  id              String    @id @default(cuid())
+  orderId         String
+  status          String    @default("shipped") // shipped | delivered | cancelled
+  trackingNumber  String?
+  trackingCarrier String?
+  trackingUrl     String?
+  lines           String    // JSON [{orderItemId, quantity}]
+  actorEmail      String?
+  createdAt       DateTime  @default(now())
+  deliveredAt     DateTime?
+  order           Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("shipments")
+}
+
+model InventoryAdjustment {
+  id            String   @id @default(cuid())
+  productId     String
+  variantId     String?
+  delta         Int
+  quantityAfter Int
+  reason        String   // manual | order | cancel | refund | import | bulk | api
+  note          String?
+  actorEmail    String?
+  createdAt     DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@map("inventory_adjustments")
+}
+
+// ============ SHOPFLAR FLOW (automation) ============
+
+model Workflow {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  enabled     Boolean  @default(false)
+  trigger     String   // event name, e.g. order.paid
+  steps       String   // JSON step tree (see lib/flow/types.ts)
+  runCount    Int      @default(0)
+  lastRunAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  runs        WorkflowRun[]
+
+  @@index([trigger, enabled])
+  @@map("workflows")
+}
+
+model WorkflowRun {
+  id          String    @id @default(cuid())
+  workflowId  String
+  status      String    @default("running") // running | waiting | completed | failed
+  event       String
+  payload     String
+  log         String    @default("[]")
+  error       String?
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  workflow    Workflow  @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId, startedAt])
+  @@map("workflow_runs")
+}
+
+// ============ BACKGROUND JOBS ============
+
+model Job {
+  id          String    @id @default(cuid())
+  type        String
+  payload     String    @default("{}")
+  status      String    @default("pending") // pending | running | done | failed
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+  @@map("jobs")
+}
+
+// ============ DEVELOPER: WEBHOOKS ============
+
+model WebhookEndpoint {
+  id          String   @id @default(cuid())
+  url         String
+  description String?
+  events      String   // JSON array of event names, or ["*"]
+  secret      String
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deliveries  WebhookDelivery[]
+
+  @@map("webhook_endpoints")
+}
+
+model WebhookDelivery {
+  id             String    @id @default(cuid())
+  endpointId     String
+  event          String
+  payload        String
+  status         String    @default("pending") // pending | success | failed
+  attempts       Int       @default(0)
+  responseStatus Int?
+  responseBody   String?
+  error          String?
+  createdAt      DateTime  @default(now())
+  deliveredAt    DateTime?
+  endpoint       WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([endpointId, createdAt])
+  @@map("webhook_deliveries")
+}
+
+// ============ MARKETING ============
+
+model CustomerSegment {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  match       String   @default("all") // all | any
+  rules       String   // JSON [{field, op, value}]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("customer_segments")
+}
+
+model AdminNotification {
+  id        String    @id @default(cuid())
+  type      String    @default("info") // info | warning | success
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([readAt, createdAt])
+  @@map("admin_notifications")
+}
+
+// ============ STOREFRONT BUILDER LIBRARY ============
+
+model SavedSection {
+  id          String   @id @default(cuid())
+  name        String
+  sectionType String
+  config      String
+  createdAt   DateTime @default(now())
+
+  @@map("saved_sections")
+}
+
+model PageTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  sections    String   // JSON [{type, config}]
+  createdAt   DateTime @default(now())
+
+  @@map("page_templates")
 }

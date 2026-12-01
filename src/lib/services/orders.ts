@@ -4,15 +4,23 @@
 import { db } from '../db'
 import { generateOrderNumber } from '../settings'
 import { logEvent } from '../logs'
+import { recordStockChange } from './inventory'
+import { emitOrderEvent } from '../events'
+import { parseJsonArray } from '../api'
 
-export async function calculateOrder({ items, discountCode, shippingMethodId, country, region, customerEmail = null, userId = null }) {
+export async function addOrderEvent(orderId: string, type: string, message: string, actorEmail: string | null = null, metadata: any = null) {
+  await db.orderEvent.create({ data: { orderId, type, message: message.slice(0, 2000), actorEmail, metadata: metadata ? JSON.stringify(metadata).slice(0, 4000) : null } })
+    .catch((e) => console.error('[orders] timeline write failed:', e.message))
+}
+
+export async function calculateOrder({ items, discountCode, shippingMethodId, country, region, customerEmail = null, userId = null, referral = null }: any) {
   // 1. Resolve product prices from DB (never trust client)
   const productIds = [...new Set(items.map(it => it.productId))]
   const products = await db.product.findMany({
     where: { id: { in: productIds } },
-    include: { variants: true, images: { take: 1, orderBy: { sortOrder: 'asc' } } }
+    include: { variants: true, images: { take: 1, orderBy: { sortOrder: 'asc' } }, categories: { select: { categoryId: true } } }
   })
-  const productMap = new Map(products.map(p => [p.id, p]))
+  const productMap = new Map(products.map(p => [p.id, p] as const))
 
   let subtotal = 0
   const resolvedItems = []
@@ -49,7 +57,8 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
       quantity: it.quantity,
       imageUrl: product.images?.[0]?.url || null,
       track: !!product.trackInventory,
-      lowStockThreshold: product.lowStockThreshold ?? 5
+      lowStockThreshold: product.lowStockThreshold ?? 5,
+      categoryIds: product.categories.map(c => c.categoryId)
     })
   }
 
@@ -74,19 +83,37 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
       })
       if (used >= d.perCustomerLimit) throw new Error('You have already used this discount code')
     }
+    if (d.customerEmail && (!customerEmail || d.customerEmail.toLowerCase() !== String(customerEmail).toLowerCase().trim())) {
+      throw new Error('This code belongs to a different customer')
+    }
     if (d.minOrderAmount && subtotal < d.minOrderAmount) {
       throw new Error(`Minimum order amount of ${d.minOrderAmount} required`)
     }
 
+    // Scope: only matching lines count towards a product/category discount
+    const scopeIds = parseJsonArray<string>(d.appliesTo === 'products' ? d.productIds : d.appliesTo === 'categories' ? d.categoryIds : null)
+    const eligible = d.appliesTo === 'products'
+      ? resolvedItems.filter(it => scopeIds.includes(it.productId))
+      : d.appliesTo === 'categories'
+        ? resolvedItems.filter(it => it.categoryIds.some(c => scopeIds.includes(c)))
+        : resolvedItems
+    const eligibleSubtotal = eligible.reduce((s, it) => s + it.price * it.quantity, 0)
+    if (d.appliesTo !== 'all' && eligibleSubtotal <= 0 && d.type !== 'FREE_SHIPPING') {
+      throw new Error('This code does not apply to the items in your cart')
+    }
+
     if (d.type === 'PERCENTAGE') {
-      discountAmount = subtotal * (d.value / 100)
+      discountAmount = eligibleSubtotal * (d.value / 100)
       if (d.maxDiscount) discountAmount = Math.min(discountAmount, d.maxDiscount)
     } else if (d.type === 'FIXED_AMOUNT') {
-      discountAmount = Math.min(d.value, subtotal)
+      discountAmount = Math.min(d.value, eligibleSubtotal)
     } else if (d.type === 'FREE_SHIPPING') {
       freeShipping = true
     }
     appliedDiscount = { id: d.id, code: d.code, type: d.type, value: d.value }
+  } else if (referral?.percent > 0) {
+    // Referred friend's first order (doesn't stack with codes)
+    discountAmount = subtotal * (Math.min(100, referral.percent) / 100)
   }
 
   // 3. Resolve shipping
@@ -135,12 +162,23 @@ export async function calculateOrder({ items, discountCode, shippingMethodId, co
     shippingTotal: +shippingTotal.toFixed(2),
     taxRate,
     taxTotal,
-    total
+    total,
+    referralApplied: !appliedDiscount && referral?.percent > 0 ? referral.percent : 0
   }
 }
 
-export async function createOrder({ items, discountCode, shippingMethodId, customer, shippingAddress, paymentProvider }) {
+export async function createOrder({ items, discountCode, shippingMethodId, customer, shippingAddress, paymentProvider, notes = null, referralCode = null, cartRef = null }: any) {
+  // Every order belongs to a customer record (guests get a password-less one)
+  if (!customer.userId) {
+    const { ensureCustomer } = await import('./customers')
+    const c = await ensureCustomer({ email: customer.email, firstName: shippingAddress.firstName, lastName: shippingAddress.lastName, country: shippingAddress.country })
+    customer = { ...customer, userId: c.id }
+  }
+  const { resolveReferral } = await import('./customers')
+  const referral = discountCode ? null : await resolveReferral(referralCode, customer.email).catch(() => null)
+
   const calc = await calculateOrder({
+    referral,
     items,
     discountCode,
     shippingMethodId,
@@ -184,6 +222,7 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
       paymentProvider,
       shippingAddress,
       billingAddress: shippingAddress,
+      notes: notes || null,
       items: {
         create: calc.items.map(it => ({
           productId: it.productId,
@@ -203,7 +242,7 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
     await releaseStock(calc.items)
     throw e
   }
-  for (const ev of lowStockEvents) await logEvent('stock.low', ev)
+  for (const ev of lowStockEvents) await recordStockChange({ ...ev, reason: 'order', note: `Order ${order.orderNumber}` })
 
   // Record discount usage
   if (calc.appliedDiscount) {
@@ -322,6 +361,15 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
     // Don't fail the order if mystery crate expansion fails
   }
 
+  if (referral && calc.referralApplied) {
+    await db.referral.create({ data: { referrerId: referral.referrer.id, refereeEmail: order.email, orderId: order.id } }).catch(() => {})
+  }
+  if (cartRef) {
+    const { markCartConverted } = await import('./carts')
+    await markCartConverted({ ...cartRef, userId: customer.userId, email: order.email }).catch(() => {})
+  }
+  await addOrderEvent(order.id, 'system', `Order placed${paymentProvider ? ` (${paymentProvider})` : ''}`, null, calc.referralApplied ? { referral: calc.referralApplied } : null)
+
   // ============ Order placed event (activity log + Discord) ============
   await logEvent('order.placed', {
     entity: 'order',
@@ -336,6 +384,7 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
       shipping: calc.shippingMethod?.name || null
     }
   })
+  await emitOrderEvent('order.created', order.id)
 
   return order
 }
@@ -343,19 +392,13 @@ export async function createOrder({ items, discountCode, shippingMethodId, custo
 export async function markOrderPaid(orderId, provider, reference) {
   // Webhooks are delivered at-least-once — make this idempotent so a retry
   // can't double-record the payment or re-run fulfillment.
-  const existing = await db.order.findUnique({ where: { id: orderId }, select: { paymentStatus: true } })
-  if (existing?.paymentStatus === 'PAID') return db.order.findUnique({ where: { id: orderId }, include: { items: true } })
-
-  const order = await db.order.update({
-    where: { id: orderId },
-    data: {
-      status: 'PAID',
-      paymentStatus: 'PAID',
-      paymentProvider: provider,
-      paymentRef: reference
-    },
-    include: { items: true }
+  // Conditional update = only one concurrent caller wins the transition
+  const won = await db.order.updateMany({
+    where: { id: orderId, paymentStatus: { notIn: ['PAID', 'REFUNDED', 'PARTIALLY_REFUNDED'] } },
+    data: { status: 'PAID', paymentStatus: 'PAID', paymentProvider: provider, paymentRef: reference }
   })
+  if (!won.count) return db.order.findUnique({ where: { id: orderId }, include: { items: true } })
+  const order = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } })
 
   await db.payment.create({
     data: {
@@ -366,6 +409,15 @@ export async function markOrderPaid(orderId, provider, reference) {
       reference
     }
   })
+
+  await addOrderEvent(order.id, 'payment', `Payment of ${order.total.toFixed(2)} ${order.currency} received via ${provider}`, null, reference ? { reference } : null)
+  try {
+    const { onOrderPaid } = await import('./customers')
+    await onOrderPaid(order.id)
+  } catch (e) {
+    console.error('Customer/loyalty update failed:', e.message)
+  }
+  await emitOrderEvent('order.paid', order.id)
 
   await logEvent('order.paid', {
     entity: 'order',
@@ -435,7 +487,7 @@ async function fulfillDigitalProducts(order) {
   const products = await db.product.findMany({
     where: { id: { in: productIds } }
   })
-  const productMap = new Map(products.map(p => [p.id, p]))
+  const productMap = new Map(products.map(p => [p.id, p] as const))
 
   for (const item of order.items) {
     const product = productMap.get(item.productId)
@@ -510,33 +562,6 @@ async function fulfillDigitalProducts(order) {
   }
 }
 
-export async function updateOrderStatus(orderId, status, extra = {}) {
-  const previous = await db.order.findUnique({
-    where: { id: orderId },
-    select: { status: true, orderNumber: true, email: true }
-  })
-  const data = { status }
-  if (status === 'SHIPPED' && extra.trackingNumber) data.trackingNumber = extra.trackingNumber
-  if (extra.internalNotes) data.internalNotes = extra.internalNotes
-  if (status === 'DELIVERED') data.fulfillmentStatus = 'FULFILLED'
-  if (status === 'CANCELLED') data.paymentStatus = 'REFUNDED'
-  const updated = await db.order.update({ where: { id: orderId }, data })
-
-  await logEvent('order.status_changed', {
-    entity: 'order',
-    entityId: orderId,
-    metadata: {
-      orderNumber: previous?.orderNumber || orderId,
-      from: previous?.status || '—',
-      to: status,
-      email: previous?.email || null,
-      trackingNumber: extra.trackingNumber || null
-    }
-  })
-
-  return updated
-}
-
 
 // ============ Stock helpers ============
 type StockLine = { productId: string; variantId?: string | null; quantity: number; name: string; variantName?: string | null; track?: boolean; lowStockThreshold?: number }
@@ -558,10 +583,7 @@ async function reserveStock(items: StockLine[]) {
       done.push(it)
       const remaining = (before ?? it.quantity) - it.quantity
       if (!it.variantId && remaining <= 0) await db.product.update({ where: { id: it.productId }, data: { isOutOfStock: true } })
-      const threshold = it.lowStockThreshold ?? 5
-      if (before != null && before > threshold && remaining <= threshold) {
-        events.push({ entity: it.variantId ? 'variant' : 'product', entityId: it.variantId || it.productId, metadata: { product: it.name, variant: it.variantName || undefined, remaining } })
-      }
+      events.push({ productId: it.productId, variantId: it.variantId || null, before: before ?? it.quantity, after: remaining })
     }
   } catch (e) {
     await releaseStock(done)
@@ -571,15 +593,23 @@ async function reserveStock(items: StockLine[]) {
 }
 
 /** Give stock back (undo of reserveStock). Only lines that were tracked. */
-async function releaseStock(items: StockLine[]) {
+async function releaseStock(items: StockLine[], reason: 'cancel' | 'refund' | null = null, note: string | null = null) {
   for (const it of items) {
     if (!it.track) continue
-    if (it.variantId) {
-      await db.productVariant.update({ where: { id: it.variantId }, data: { inventoryQty: { increment: it.quantity } } }).catch(() => {})
-    } else {
-      await db.product.update({ where: { id: it.productId }, data: { inventoryQty: { increment: it.quantity }, isOutOfStock: false } }).catch(() => {})
+    const updated: any = it.variantId
+      ? await db.productVariant.update({ where: { id: it.variantId }, data: { inventoryQty: { increment: it.quantity } }, select: { inventoryQty: true } }).catch(() => null)
+      : await db.product.update({ where: { id: it.productId }, data: { inventoryQty: { increment: it.quantity }, isOutOfStock: false }, select: { inventoryQty: true } }).catch(() => null)
+    if (updated && reason) {
+      await recordStockChange({ productId: it.productId, variantId: it.variantId || null, before: updated.inventoryQty - it.quantity, after: updated.inventoryQty, reason, note })
     }
   }
+}
+
+/** Put specific quantities back in stock (refund with restock). */
+export async function restockLines(lines: { productId: string; variantId?: string | null; quantity: number }[], note: string) {
+  const products = await db.product.findMany({ where: { id: { in: lines.map(l => l.productId) } }, select: { id: true, trackInventory: true } })
+  const tracked = new Map(products.map(p => [p.id, p.trackInventory]))
+  await releaseStock(lines.map(l => ({ ...l, name: '', track: tracked.get(l.productId) === true })), 'refund', note)
 }
 
 /**
@@ -594,8 +624,8 @@ export async function releaseOrderStock(orderId: string) {
   const products = await db.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, trackInventory: true } })
   const tracked = new Map(products.map(p => [p.id, p.trackInventory]))
   await releaseStock(order.items.filter(i => i.price > 0 || !/\(Mystery Crate/.test(i.name)).map(i => ({
-    productId: i.productId, variantId: i.variantId, quantity: i.quantity, name: i.name, track: tracked.get(i.productId) !== false
-  })))
+    productId: i.productId, variantId: i.variantId, quantity: Math.max(0, i.quantity - (i.refundedQty || 0)), name: i.name, track: tracked.get(i.productId) !== false
+  })), 'cancel', `Order ${order.orderNumber} cancelled`)
   const usage = await db.discountUsage.findMany({ where: { orderId } })
   for (const u of usage) {
     await db.discount.update({ where: { id: u.discountId }, data: { usedCount: { decrement: 1 } } }).catch(() => {})

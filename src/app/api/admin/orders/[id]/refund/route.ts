@@ -1,57 +1,22 @@
-import { NextResponse } from 'next/server'
-import { db } from '@/lib/db'
-import { requireAdmin } from '@/lib/auth'
-import { getProvider } from '@/lib/payments'
-import { logEvent } from '@/lib/logs'
+import { z } from 'zod'
+import { adminRoute, parseBody } from '@/lib/api'
+import { refundOrder } from '@/lib/services/order-ops'
 
-export async function POST(_req, { params }) {
-  params = await params
-  try {
-    const admin = await requireAdmin()
-    const order = await db.order.findUnique({ where: { id: params.id }, include: { payments: true } })
-    if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
+const schema = z.object({
+  lines: z.array(z.object({ orderItemId: z.string(), quantity: z.number().int().min(0) })).optional(),
+  amount: z.number().positive().optional().nullable(),
+  includeShipping: z.boolean().optional(),
+  restock: z.boolean().optional(),
+  reason: z.string().max(500).optional().nullable(),
+  notifyCustomer: z.boolean().optional()
+})
 
-    const successfulPayment = order.payments.find(p => p.status === 'SUCCEEDED')
-    if (!successfulPayment) {
-      return NextResponse.json({ error: 'No successful payment to refund' }, { status: 400 })
-    }
-
-    if (order.paymentProvider && order.paymentProvider !== 'cod') {
-      try {
-        const provider = getProvider(order.paymentProvider)
-        const result = await provider.refundPayment(successfulPayment.reference, order.total)
-        await db.payment.create({
-          data: {
-            orderId: order.id,
-            provider: order.paymentProvider,
-            amount: -result.amount,
-            status: 'REFUNDED',
-            reference: result.id
-          }
-        })
-      } catch (e) {
-        return NextResponse.json({ error: e.message }, { status: 400 })
-      }
-    }
-
-    await db.order.update({
-      where: { id: order.id },
-      data: { status: 'REFUNDED', paymentStatus: 'REFUNDED' }
-    })
-
-    await logEvent('order.refunded', {
-      actorId: admin.id, actorEmail: admin.email,
-      entity: 'order', entityId: order.id,
-      metadata: {
-        orderNumber: order.orderNumber,
-        total: `$${order.total.toFixed(2)}`,
-        email: order.email,
-        provider: order.paymentProvider || 'cod'
-      }
-    })
-
-    return NextResponse.json({ ok: true })
-  } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
-  }
-}
+// POST — full refund with an empty body; partial with lines and/or amount.
+// The payment provider (Stripe/PayPal) is refunded first; if it refuses,
+// nothing in the order changes.
+export const POST = adminRoute(async (req, { admin, params }) => {
+  const raw = await req.text()
+  const input = raw.trim() ? schema.parse(JSON.parse(raw)) : {}
+  const refund = await refundOrder(params.id, input, admin)
+  return { ok: true, refund }
+})

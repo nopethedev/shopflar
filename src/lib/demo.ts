@@ -105,6 +105,22 @@ let lastTouch = 0
 
 async function wipeDemoData() {
   // Order matters: children before parents for restrictive relations.
+  await db.workflowRun.deleteMany()
+  await db.workflow.deleteMany()
+  await db.job.deleteMany()
+  await db.webhookDelivery.deleteMany()
+  await db.webhookEndpoint.deleteMany()
+  await db.orderEvent.deleteMany()
+  await db.refund.deleteMany()
+  await db.shipment.deleteMany()
+  await db.inventoryAdjustment.deleteMany()
+  await db.loyaltyTransaction.deleteMany()
+  await db.referral.deleteMany()
+  await db.customerTag.deleteMany()
+  await db.customerSegment.deleteMany()
+  await db.adminNotification.deleteMany()
+  await db.savedSection.deleteMany()
+  await db.pageTemplate.deleteMany()
   await db.orderFulfillment.deleteMany()
   await db.payment.deleteMany()
   await db.discountUsage.deleteMany()

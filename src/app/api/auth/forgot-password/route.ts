@@ -14,7 +14,8 @@ export async function POST(req) {
     if (isRateLimited(`forgot:ip:${clientIp(req)}`, 8, 15 * 60_000) || isRateLimited(`forgot:email:${addr}`, 3, 15 * 60_000)) return tooMany()
 
     const user = await db.user.findUnique({ where: { email: addr } })
-    if (user?.passwordHash) {
+    // Guest customers (no password yet) can claim their record the same way
+    if (user) {
       const { token } = await createVerificationToken(user.id, PASSWORD_RESET_TYPE)
       if (token) await sendPasswordResetEmail(user, token).catch((e) => console.error('Reset email failed:', e.message))
     }

@@ -17,13 +17,13 @@ import { cn } from '@/lib/utils'
 import {
   CreditCard, Wallet, Bitcoin, Coins, QrCode, Shirt, Package, Truck, Receipt, MapPin, Mail, Send, MessageSquare, AtSign,
   BarChart3, Tags, Target, Music2, LineChart, Activity, MessagesSquare, MessageCircle, Phone, Gift, Star, Heart, Cookie,
-  Code, Sparkles, Bot, Plug, Settings, Check, Search, ExternalLink, Copy, Loader2, CircleAlert
+  Code, Sparkles, Bot, Plug, Settings, Check, Workflow, Hash, Smartphone, Search, ExternalLink, Copy, Loader2, CircleAlert
 } from 'lucide-react'
 
 const ICONS: Record<string, any> = {
   CreditCard, Wallet, Bitcoin, Coins, QrCode, Shirt, Package, Truck, Receipt, MapPin, Mail, Send, MessageSquare, AtSign,
   BarChart3, Tags, Target, Music2, LineChart, Activity, MessagesSquare, MessageCircle, Phone, Gift, Star, Heart, Cookie,
-  Code, Sparkles, Bot
+  Code, Sparkles, Bot, Workflow, Hash, Smartphone
 }
 
 // Where the provider should call back — shown in the dialog so it can be pasted

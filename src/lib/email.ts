@@ -154,7 +154,7 @@ function formatSmtpError(error) {
   }
 }
 
-export async function sendEmail({ to, subject, html, text }) {
+export async function sendEmail({ to, subject, html, text }: { to: string; subject: string; html?: string; text?: string }): Promise<{ success: boolean; error?: string; messageId?: string }> {
   const config = await getSmtpConfig()
 
   if (!config) {

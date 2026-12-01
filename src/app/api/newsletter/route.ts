@@ -16,8 +16,13 @@ export async function POST(req) {
 
     const cleanEmail = email.toLowerCase().trim()
     const existing = await db.newsletterSubscriber.findUnique({ where: { email: cleanEmail } })
-    if (existing) {
+    if (existing?.isActive) {
       return NextResponse.json({ ok: true, alreadySubscribed: true })
+    }
+    if (existing) {
+      // Previously unsubscribed — opting in again re-activates them (no second welcome code)
+      await db.newsletterSubscriber.update({ where: { id: existing.id }, data: { isActive: true, unsubscribedAt: null } })
+      return NextResponse.json({ ok: true, resubscribed: true })
     }
 
     await db.newsletterSubscriber.create({
@@ -27,6 +32,9 @@ export async function POST(req) {
         source: source || 'STOREFRONT'
       }
     })
+
+    const { emitEvent } = await import('@/lib/events')
+    await emitEvent('newsletter.subscribed', { subscriber: { email: cleanEmail, source: source || 'STOREFRONT' } })
 
     // Mirror to Mailchimp when that app is enabled (never blocks the signup)
     await syncSubscriberToMailchimp(cleanEmail, name)

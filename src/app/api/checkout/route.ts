@@ -30,7 +30,8 @@ const checkoutSchema = z.object({
   discountCode: z.string().optional(),
   notes: z.string().optional(),
   createAccount: z.boolean().optional(),
-  password: z.string().optional()
+  password: z.string().optional(),
+  guestId: z.string().regex(/^g_[a-z0-9]{6,40}$/i).optional().nullable()
 })
 
 export async function POST(req) {
@@ -100,12 +101,11 @@ export async function POST(req) {
       shippingMethodId: data.shippingMethodId,
       customer: { email: data.email, userId },
       shippingAddress,
-      paymentProvider: provider
+      paymentProvider: provider,
+      notes: data.notes?.slice(0, 2000) || null,
+      referralCode: req.cookies?.get?.('sf_ref')?.value || null,
+      cartRef: { guestId: data.guestId || null }
     })
-
-    if (order.notes != null) {
-      await db.order.update({ where: { id: order.id }, data: { notes: data.notes || null } })
-    }
 
     // For COD, the order is placed now but paid on delivery. There is no
     // payment webhook for COD, so the confirmation email must go out here —

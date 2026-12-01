@@ -1,88 +1,55 @@
-import { NextResponse } from 'next/server'
-import crypto from 'crypto'
 import { db } from '@/lib/db'
-import { requireAdmin } from '@/lib/auth'
+import { adminRoute, HttpError, notFound } from '@/lib/api'
 import { logEvent } from '@/lib/logs'
 import { verifySmtp } from '@/lib/email'
+import { startCampaign, campaignAudience } from '@/lib/services/campaigns'
 
 // POST /api/admin/newsletter/campaigns/[id]/send
-// Starts (or resumes) a send: snapshots the active subscriber list into
-// pending recipient rows. Actual delivery happens in batches via /batch —
-// the admin UI loops that endpoint so progress is visible and a closed
-// browser never loses the campaign (it can always be resumed).
-export async function POST(req, { params }) {
-  try {
-    const admin = await requireAdmin()
-    const { id } = await params
+// Body (optional): { scheduledAt: ISO date } to schedule instead of sending now.
+// Snapshots the audience (subscribers, or a segment's subscribed customers)
+// into recipient rows and hands delivery to the background worker — the
+// admin can close the browser. /batch can still be polled for live progress.
+export const POST = adminRoute(async (req, { admin, params }) => {
+  const id = params.id
+  const body = await req.json().catch(() => ({}))
+  const campaign = await db.newsletterCampaign.findUnique({ where: { id } })
+  if (!campaign) throw notFound('Campaign')
 
-    const campaign = await db.newsletterCampaign.findUnique({ where: { id } })
-    if (!campaign) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 })
-
-    if (campaign.mode === 'image' && !campaign.imageUrl) {
-      return NextResponse.json({ error: 'Upload a newsletter image first' }, { status: 400 })
-    }
-    if (campaign.mode === 'blocks') {
-      let blocks = []
-      try { blocks = JSON.parse(campaign.blocks || '[]') } catch { blocks = [] }
-      if (blocks.length === 0) {
-        return NextResponse.json({ error: 'Add at least one content block first' }, { status: 400 })
-      }
-    }
-
-    // SMTP preflight: fail fast with one clear, actionable error instead of
-    // silently failing every recipient in the batch loop.
-    const smtp = await verifySmtp()
-    if (!smtp.ok) {
-      return NextResponse.json({ error: `Cannot start sending: ${smtp.error}` }, { status: 400 })
-    }
-
-    // Backfill unsubscribe tokens for legacy subscribers (rows created
-    // before tokens existed) so every email gets a working opt-out link.
-    const tokenless = await db.newsletterSubscriber.findMany({
-      where: { isActive: true, token: null },
-      select: { id: true }
-    })
-    for (const t of tokenless) {
-      await db.newsletterSubscriber.update({
-        where: { id: t.id },
-        data: { token: crypto.randomUUID() }
-      })
-    }
-
-    const subscribers = await db.newsletterSubscriber.findMany({
-      where: { isActive: true },
-      select: { email: true }
-    })
-    if (subscribers.length === 0) {
-      return NextResponse.json({ error: 'No active subscribers' }, { status: 400 })
-    }
-
-    // Fresh start: drop old recipient rows (resume keeps them)
-    const pendingBefore = await db.newsletterRecipient.count({ where: { campaignId: id, status: 'pending' } })
-    if (pendingBefore === 0 || campaign.status === 'draft') {
-      await db.newsletterRecipient.deleteMany({ where: { campaignId: id } })
-      await db.newsletterRecipient.createMany({
-        data: subscribers.map(s => ({ campaignId: id, email: s.email, status: 'pending' }))
-      })
-    }
-
-    const total = await db.newsletterRecipient.count({ where: { campaignId: id } })
-    const alreadySent = await db.newsletterRecipient.count({ where: { campaignId: id, status: 'sent' } })
-
-    await db.newsletterCampaign.update({
-      where: { id },
-      data: { status: 'sending', totalRecipients: total, sentAt: new Date() }
-    })
-
-    await logEvent('settings.updated', {
-      actorId: admin.id, actorEmail: admin.email,
-      entity: 'newsletter_campaign', entityId: id,
-      metadata: { action: campaign.status === 'sending' ? 'send_resumed' : 'send_started', subject: campaign.subject, recipients: total },
-      notify: false
-    })
-
-    return NextResponse.json({ ok: true, total, alreadySent, remaining: total - alreadySent })
-  } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+  if (campaign.mode === 'image' && !campaign.imageUrl) throw new HttpError(400, 'Upload a newsletter image first')
+  if (campaign.mode === 'blocks') {
+    let blocks = []
+    try { blocks = JSON.parse(campaign.blocks || '[]') } catch { blocks = [] }
+    if (blocks.length === 0) throw new HttpError(400, 'Add at least one content block first')
   }
-}
+
+  if (body?.scheduledAt) {
+    const at = new Date(body.scheduledAt)
+    if (isNaN(at.getTime()) || at.getTime() < Date.now() + 60_000) throw new HttpError(422, 'Pick a time at least a minute in the future')
+    const audience = await campaignAudience(campaign)
+    if (!audience.length) throw new HttpError(422, 'This audience has no subscribed recipients')
+    await db.newsletterCampaign.update({ where: { id }, data: { status: 'scheduled', scheduledAt: at } })
+    await logEvent('settings.updated', { actorId: admin.id, actorEmail: admin.email, entity: 'newsletter_campaign', entityId: id, metadata: { action: 'send_scheduled', subject: campaign.subject, at: at.toISOString() }, notify: false })
+    return { ok: true, scheduled: at.toISOString(), recipients: audience.length }
+  }
+
+  // SMTP preflight: one clear error instead of every recipient failing
+  const smtp = await verifySmtp()
+  if (!smtp.ok) throw new HttpError(400, `Cannot start sending: ${smtp.error}`)
+
+  const result = await startCampaign(id)
+  await logEvent('settings.updated', {
+    actorId: admin.id, actorEmail: admin.email, entity: 'newsletter_campaign', entityId: id,
+    metadata: { action: campaign.status === 'sending' ? 'send_resumed' : 'send_started', subject: campaign.subject, recipients: result.total },
+    notify: false
+  })
+  return { ok: true, ...result }
+})
+
+// DELETE = cancel a scheduled send
+export const DELETE = adminRoute(async (_req, { params }) => {
+  const c = await db.newsletterCampaign.findUnique({ where: { id: params.id } })
+  if (!c) throw notFound('Campaign')
+  if (c.status !== 'scheduled') throw new HttpError(409, 'Only scheduled campaigns can be unscheduled')
+  await db.newsletterCampaign.update({ where: { id: c.id }, data: { status: 'draft', scheduledAt: null } })
+  return { ok: true }
+})

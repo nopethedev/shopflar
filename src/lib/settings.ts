@@ -69,7 +69,11 @@ export async function getAppearanceSettings() {
     fontFamily: get('font_family', 'Inter'),
     headingFont: get('heading_font', 'Display'),
     cardRadius: get('card_radius', '0.75rem'),
-    containerMaxWidth: get('container_max_width', '1280px')
+    containerMaxWidth: get('container_max_width', '1280px'),
+    baseFontSize: get('base_font_size', ''),
+    headingWeight: get('heading_weight', ''),
+    letterSpacing: get('heading_letter_spacing', ''),
+    customCss: get('custom_css', '')
   }
 }
 

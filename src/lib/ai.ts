@@ -55,6 +55,25 @@ export async function getAiConfig(): Promise<AiConfig> {
   return { apiKey: '', baseUrl: storedBase || DEFAULT_BASE_URL, model: storedModel || DEFAULT_MODEL, source: 'none' }
 }
 
+// Anthropic's native Messages API is used when the base URL points at
+// api.anthropic.com (e.g. https://api.anthropic.com/v1 with a claude-* model);
+// every other base URL is treated as an OpenAI-compatible endpoint.
+export function isAnthropic(config: Pick<AiConfig, 'baseUrl'>) {
+  return /(^|\.)anthropic\.com$/i.test((() => { try { return new URL(config.baseUrl).hostname } catch { return '' } })())
+}
+
+function anthropicRequest(config: AiConfig, messages: ChatMessage[], maxTokens: number, stream: boolean) {
+  const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n')
+  // The Messages API needs alternating turns starting with the user
+  const turns = messages.filter(m => m.role !== 'system').map(m => ({ role: m.role, content: m.content }))
+  while (turns.length && turns[0].role !== 'user') turns.shift()
+  return {
+    url: `${config.baseUrl}/messages`,
+    headers: { 'Content-Type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01', ...(stream ? { Accept: 'text/event-stream' } : {}) },
+    body: JSON.stringify({ model: config.model, max_tokens: maxTokens, ...(system ? { system } : {}), messages: turns, ...(stream ? { stream: true } : {}) })
+  }
+}
+
 export function maskApiKey(key: string) {
   if (!key) return ''
   if (key.length <= 8) return '••••••••'
@@ -74,6 +93,21 @@ export async function chatCompletion(messages: ChatMessage[], opts: { temperatur
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 60_000)
   try {
+    if (isAnthropic(config)) {
+      const r = anthropicRequest(config, messages, opts.maxTokens ?? 900, false)
+      const res = await fetch(r.url, { method: 'POST', headers: r.headers, body: r.body, signal: controller.signal })
+      const text = await res.text()
+      let data: any = null
+      try { data = JSON.parse(text) } catch { /* non-JSON error body */ }
+      if (!res.ok) {
+        const err = new Error(`AI provider returned ${res.status}${data?.error?.message ? `: ${data.error.message}` : ''}`)
+        ;(err as any).status = res.status
+        throw err
+      }
+      const content = (data?.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('')
+      if (!content) throw new Error('The AI provider returned an empty response.')
+      return content
+    }
     const res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -137,7 +171,9 @@ export async function streamChatCompletion(
   const timer = setTimeout(() => controller.abort(), 120_000)
 
   try {
-    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+    const anthropic = isAnthropic(config)
+    const ar = anthropic ? anthropicRequest(config, messages, opts.maxTokens ?? 1100, true) : null
+    const res = anthropic ? await fetch(ar!.url, { method: 'POST', headers: ar!.headers, body: ar!.body, signal: controller.signal }) : await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -175,6 +211,13 @@ export async function streamChatCompletion(
       let json: any
       try { json = JSON.parse(payload) } catch { return }
       if (json.error) throw new Error(json.error.message || 'The AI provider returned an error.')
+      if (anthropic) {
+        if (json.type === 'content_block_delta') {
+          if (json.delta?.type === 'text_delta' && json.delta.text) { content += json.delta.text; handlers.onDelta?.(json.delta.text) }
+          if (json.delta?.type === 'thinking_delta' && json.delta.thinking) handlers.onThinking?.(json.delta.thinking)
+        }
+        return
+      }
       const choice = json.choices?.[0] || {}
       const delta = choice.delta || choice.message || {}
       const reasoning = delta.reasoning_content ?? delta.reasoning

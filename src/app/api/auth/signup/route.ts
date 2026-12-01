@@ -28,6 +28,19 @@ export async function POST(req) {
     const existing = await db.user.findUnique({ where: { email } })
     const enforcement = await isVerificationEnforced()
 
+    // A guest customer (ordered before, no password) claims the account by
+    // email — never by just picking a password, or anyone knowing the
+    // address could read that customer's order history.
+    if (existing && !existing.passwordHash) {
+      const { createVerificationToken: mk, sendPasswordResetEmail, PASSWORD_RESET_TYPE } = await import('@/lib/verification')
+      const { token, rateLimited } = await mk(existing.id, PASSWORD_RESET_TYPE)
+      if (token && !rateLimited) await sendPasswordResetEmail(existing, token).catch(() => {})
+      return NextResponse.json({
+        needsVerification: true,
+        message: 'You have shopped with us before. We emailed you a link to set your password and activate your account.'
+      })
+    }
+
     // Already registered?
     if (existing) {
       if (enforcement.enforced && !existing.emailVerified) {
@@ -54,6 +67,9 @@ export async function POST(req) {
         profile: { create: {} }
       }
     })
+
+    const { emitEvent, customerPayload } = await import('@/lib/events')
+    await emitEvent('customer.created', { customer: await customerPayload(user.id) })
 
     await logEvent('user.registered', {
       actorId: user.id,

@@ -1,3 +1,5 @@
+import { PLUGIN_MANIFESTS } from '@/plugins/manifests'
+
 // App Library catalog — every integration and add-on Shopflar can run.
 // Pure data (no React, no DB) so the admin UI, the storefront embeds, the
 // payment layer and the MCP server all share one definition.
@@ -35,7 +37,7 @@ export type AppDef = {
 
 export const APP_CATEGORIES = [
   'Payments', 'Shipping & fulfillment', 'Marketing & email', 'Analytics & tracking',
-  'Customer support', 'Store features', 'AI & automation'
+  'Customer support', 'Store features', 'AI & automation', 'Plugins'
 ] as const
 export type AppCategory = typeof APP_CATEGORIES[number]
 
@@ -170,7 +172,11 @@ export const APP_CATALOG: AppDef[] = [
 
   // ───────────── AI & automation ─────────────
   { slug: 'sidekick', name: 'Sidekick AI assistant', category: 'AI & automation', icon: 'Sparkles', core: true, configPage: '/admin/ai', description: 'Chat assistant inside the admin that drafts product copy and campaigns. Bring your own model key.', tint: 'bg-fuchsia-100 text-fuchsia-700' },
-  { slug: 'mcp-server', name: 'MCP server for Claude', category: 'AI & automation', icon: 'Bot', badge: 'New', configPage: '/admin/apps/mcp', description: 'Connect Claude (or any MCP client) to build products, discounts, campaigns and pages by chatting.', tint: 'bg-orange-100 text-orange-700' }
+  { slug: 'mcp-server', name: 'MCP server for Claude', category: 'AI & automation', icon: 'Bot', badge: 'New', configPage: '/admin/apps/mcp', description: 'Connect Claude (or any MCP client) to build products, discounts, campaigns and pages by chatting.', tint: 'bg-orange-100 text-orange-700' },
+  { slug: 'shopflar-flow', name: 'Shopflar Flow', category: 'AI & automation', icon: 'Workflow', core: true, badge: 'New', configPage: '/admin/flow', description: 'Visual automations: triggers, conditions and actions — notify, tag, email, discount, call webhooks.', tint: 'bg-emerald-100 text-emerald-700' },
+  { slug: 'developer-tools', name: 'REST API & webhooks', category: 'AI & automation', icon: 'Code', core: true, badge: 'New', configPage: '/admin/developers', description: 'API keys, a versioned REST API, signed webhooks and theme development tools.', tint: 'bg-zinc-100 text-zinc-700' },
+  // ───────────── Code plugins (src/plugins) ─────────────
+  ...PLUGIN_MANIFESTS.map(m => ({ ...m, category: m.category || 'Plugins' } as AppDef))
 ]
 
 export const APP_BY_SLUG: Record<string, AppDef> = Object.fromEntries(APP_CATALOG.map(a => [a.slug, a]))

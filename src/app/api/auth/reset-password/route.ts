@@ -14,7 +14,7 @@ export async function POST(req) {
     // Validate the password first so a typo doesn't burn the single-use token
     const user = await consumeVerificationToken(token, PASSWORD_RESET_TYPE)
     if (!user) return NextResponse.json({ error: 'This reset link is invalid or has expired. Request a new one.' }, { status: 400 })
-    await db.user.update({ where: { id: user.id }, data: { passwordHash: hashPassword(password) } })
+    await db.user.update({ where: { id: user.id }, data: { passwordHash: hashPassword(password), emailVerified: new Date() } }) // the link proved email ownership
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error('Password reset error:', e)

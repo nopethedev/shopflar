@@ -100,9 +100,15 @@ export async function ThemeStyle() {
 }
 .theme-root [data-slot="button"] { border-radius: var(--button-radius); }
 .theme-root h1, .theme-root h2, .theme-root h3, .theme-root h4 {
-  font-family: var(--font-display);
+  font-family: var(--font-display);${/^\d{3}$/.test(a.headingWeight) ? `
+  font-weight: ${a.headingWeight};` : ''}${/^-?\d*\.?\d+(em|px)$/.test(a.letterSpacing) ? `
+  letter-spacing: ${a.letterSpacing};` : ''}
 }
+${/^\d{2}px$/.test(a.baseFontSize) ? `.theme-root { font-size: ${a.baseFontSize}; }` : ''}
 `.trim()
+  // Store-wide custom CSS (Theme editor → Theme settings). Admin-authored;
+  // a closing </style> can't break out of the tag.
+  const customCss = String(a.customCss || '').replace(/<\/?style/gi, '').slice(0, 50_000)
 
   // Google Fonts <link> for the chosen families
   const families = [a.fontFamily, a.headingFont === 'Display' ? null : a.headingFont]
@@ -115,6 +121,7 @@ export async function ThemeStyle() {
     <>
       {fontLink && <link rel="stylesheet" href={fontLink} />}
       <style dangerouslySetInnerHTML={{ __html: css }} />
+      {customCss && <style data-custom-css dangerouslySetInnerHTML={{ __html: customCss }} />}
     </>
   )
 }

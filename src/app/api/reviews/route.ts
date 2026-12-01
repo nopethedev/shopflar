@@ -41,6 +41,10 @@ export async function POST(req) {
       }
     })
 
+    const { emitEvent, productPayload } = await import('@/lib/events')
+    const pp = await productPayload(review.productId)
+    if (pp) await emitEvent('review.created', { ...pp, review: { id: review.id, rating: review.rating, author: review.authorName, title: review.title, body: review.body } })
+
     await logEvent('review.created', {
       entity: 'review', entityId: review.id,
       metadata: {

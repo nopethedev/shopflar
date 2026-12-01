@@ -2,70 +2,44 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
 import { logEvent } from '@/lib/logs'
-import { releaseOrderStock } from '@/lib/services/orders'
+import { z } from 'zod'
+import { adminRoute, parseBody, notFound, HttpError } from '@/lib/api'
+import { changeOrderStatus, setOrderTags, ORDER_STATUSES } from '@/lib/services/order-ops'
 
-export async function PATCH(req, { params }) {
-  params = await params
-  try {
-    const admin = await requireAdmin()
-    const body = await req.json()
-    const data = {}
-    if (body.status) data.status = body.status
-    if (body.trackingNumber !== undefined) data.trackingNumber = body.trackingNumber || null
-    if (body.trackingCarrier !== undefined) data.trackingCarrier = body.trackingCarrier || null
-    if (body.internalNotes !== undefined) data.internalNotes = body.internalNotes || null
-    if (body.fulfillmentStatus) data.fulfillmentStatus = body.fulfillmentStatus
-    if (body.paymentStatus) data.paymentStatus = body.paymentStatus
-    if (body.status === 'SHIPPED' && body.trackingNumber) data.fulfillmentStatus = 'FULFILLED'
-    if (body.status === 'DELIVERED') data.fulfillmentStatus = 'FULFILLED'
-    const previous = await db.order.findUnique({
-      where: { id: params.id },
-      select: { status: true, orderNumber: true, paymentStatus: true }
-    })
-    // Cancelling a paid order marks it refunded; an unpaid one was never charged, so leave it unpaid
-    if (body.status === 'CANCELLED' && previous?.paymentStatus === 'PAID') data.paymentStatus = 'REFUNDED'
+const patchSchema = z.object({
+  status: z.enum(ORDER_STATUSES).optional(),
+  restock: z.boolean().optional(),
+  trackingNumber: z.string().max(100).nullable().optional(),
+  trackingCarrier: z.string().max(60).nullable().optional(),
+  trackingUrl: z.string().max(500).nullable().optional(),
+  internalNotes: z.string().max(5000).nullable().optional(),
+  tags: z.array(z.string()).max(30).optional(),
+  fulfillmentStatus: z.enum(['UNFULFILLED', 'PARTIALLY_FULFILLED', 'FULFILLED']).optional()
+})
 
-    // Cancelled/refunded orders must never be marked as fulfilled, even if a
-    // stale admin tab still shows a bulk action for them.
-    if (body.fulfillmentStatus === 'FULFILLED' && previous && ['CANCELLED', 'REFUNDED', 'FAILED'].includes(previous.status)) {
-      return NextResponse.json(
-        { error: `Order ${previous.orderNumber} is ${previous.status.toLowerCase()} and cannot be fulfilled` },
-        { status: 400 }
-      )
-    }
-    const updated = await db.order.update({ where: { id: params.id }, data })
+export const PATCH = adminRoute(async (req, { admin, params }) => {
+  const body = await parseBody(req, patchSchema)
+  const order = await db.order.findUnique({ where: { id: params.id }, select: { status: true, orderNumber: true } })
+  if (!order) throw notFound('Order')
 
-    // Cancelling/failing an order puts its stock (and discount use) back — once, on the transition
-    const RELEASED = ['CANCELLED', 'FAILED']
-    if (body.status && RELEASED.includes(body.status) && previous && !RELEASED.includes(previous.status)) {
-      await releaseOrderStock(params.id).catch((e) => console.error('Restock failed:', e.message))
-    }
-
-    if (body.status && previous && previous.status !== body.status) {
-      await logEvent('order.status_changed', {
-        actorId: admin.id, actorEmail: admin.email,
-        entity: 'order', entityId: params.id,
-        metadata: {
-          orderNumber: updated.orderNumber,
-          from: previous.status,
-          to: body.status,
-          trackingNumber: body.trackingNumber || null
-        }
-      })
-    } else {
-      await logEvent('order.updated', {
-        actorId: admin.id, actorEmail: admin.email,
-        entity: 'order', entityId: params.id,
-        metadata: { orderNumber: updated.orderNumber, note: 'Tracking/notes updated' },
-        notify: false
-      })
-    }
-
-    return NextResponse.json({ order: updated })
-  } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+  if (body.fulfillmentStatus === 'FULFILLED' && ['CANCELLED', 'REFUNDED', 'FAILED'].includes(order.status)) {
+    throw new HttpError(400, `Order ${order.orderNumber} is ${order.status.toLowerCase()} and cannot be fulfilled`)
   }
-}
+  const data: any = {}
+  if (body.trackingNumber !== undefined) { data.trackingNumber = body.trackingNumber || null; data.trackingUpdatedAt = new Date() }
+  if (body.trackingCarrier !== undefined) data.trackingCarrier = body.trackingCarrier || null
+  if (body.trackingUrl !== undefined) data.trackingUrl = body.trackingUrl && /^https?:\/\//.test(body.trackingUrl) ? body.trackingUrl : null
+  if (body.internalNotes !== undefined) data.internalNotes = body.internalNotes || null
+  if (body.fulfillmentStatus) data.fulfillmentStatus = body.fulfillmentStatus
+  if (Object.keys(data).length) {
+    await db.order.update({ where: { id: params.id }, data })
+    await logEvent('order.updated', { actorId: admin.id, actorEmail: admin.email, entity: 'order', entityId: params.id, metadata: { orderNumber: order.orderNumber, changed: Object.keys(data).join(', ') }, notify: false })
+  }
+  if (body.tags) await setOrderTags(params.id, body.tags, admin)
+  if (body.status && body.status !== order.status) await changeOrderStatus(params.id, body.status, admin, { restock: body.restock })
+  if (body.status === 'SHIPPED' && body.trackingNumber) await db.order.update({ where: { id: params.id }, data: { fulfillmentStatus: 'FULFILLED' } })
+  return { order: await db.order.findUnique({ where: { id: params.id } }) }
+})
 
 export async function DELETE(req, { params }) {
   params = await params

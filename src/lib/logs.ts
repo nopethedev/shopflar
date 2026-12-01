@@ -20,7 +20,9 @@
 import { db } from './db'
 import { sendDiscordEvent } from './discord'
 
-export async function logEvent(action, { actorId = null, actorEmail = null, entity = null, entityId = null, metadata = null, notify = true } = {}) {
+type LogOptions = { actorId?: string | null; actorEmail?: string | null; entity?: string | null; entityId?: string | null; metadata?: any; notify?: boolean }
+
+export async function logEvent(action: string, { actorId = null, actorEmail = null, entity = null, entityId = null, metadata = null, notify = true }: LogOptions = {}) {
   try {
     await db.auditLog.create({
       data: {
