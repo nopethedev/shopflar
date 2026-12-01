@@ -10,6 +10,7 @@ import { APP_CATALOG, APP_BY_SLUG } from '@/lib/app-catalog'
 import { getAllAppStates, isAppReady, publicConfig, saveApp } from '@/lib/apps'
 import { sanitizeHtml } from '@/lib/sanitize'
 import { audit, fail, money, type Tool } from './tool-kit'
+import { adjustInventory } from '@/lib/services/inventory'
 
 // Settings the AI may read/write. Payment credentials, SMTP and API keys are
 // deliberately absent — they are managed by a human in the admin.
@@ -249,27 +250,27 @@ export const STORE_TOOLS: Tool[] = [
   },
   {
     name: 'adjust_inventory', write: true,
-    description: 'Set or adjust stock for a product, or for one variant of it. Use `set` for an absolute count or `delta` (+/-) for a relative change.',
+    description: 'Set or adjust stock for a product, or for one variant of it. Use `set` for an absolute count or `delta` (+/-) for a relative change. A decrement larger than current stock is refused. Recorded in inventory history (reason "api").',
     schema: z.object({
       product: z.string().describe('Product id or slug'), variant: z.string().optional().describe('Variant id or name; required for products with variants'),
-      set: z.number().int().min(0).max(1_000_000).optional(), delta: z.number().int().min(-1_000_000).max(1_000_000).optional()
+      set: z.number().int().min(0).max(1_000_000).optional(), delta: z.number().int().min(-1_000_000).max(1_000_000).optional(),
+      note: z.string().max(200).optional().describe('Reason, shown in inventory history')
     }),
     async handler(a, ctx) {
       if ((a.set === undefined) === (a.delta === undefined)) fail('Provide exactly one of `set` or `delta`')
       const p = await findProduct(a.product)
-      const next = (cur: number) => Math.max(0, a.set !== undefined ? a.set : cur + a.delta)
+      let variant: { id: string; name: string } | null = null
       if (p.variants.length) {
         if (!a.variant) fail(`"${p.name}" has variants — pass \`variant\` (${p.variants.map(v => v.name).join(', ')})`)
-        const v = p.variants.find(x => x.id === a.variant || x.name === a.variant) ?? fail(`Variant "${a.variant}" not found on ${p.name}`)
-        const qty = next(v.inventoryQty)
-        await db.productVariant.update({ where: { id: v.id }, data: { inventoryQty: qty } })
-        await audit(ctx, 'product.updated', 'product', p.id, { name: p.name, variant: v.name, inventoryQty: qty })
-        return { product: p.name, variant: v.name, previous: v.inventoryQty, inventoryQty: qty }
+        variant = p.variants.find(x => x.id === a.variant || x.name === a.variant) ?? fail(`Variant "${a.variant}" not found on ${p.name}`)
       }
-      const qty = next(p.inventoryQty)
-      await db.product.update({ where: { id: p.id }, data: { inventoryQty: qty, isOutOfStock: qty <= 0 } })
-      await audit(ctx, 'product.updated', 'product', p.id, { name: p.name, inventoryQty: qty })
-      return { product: p.name, previous: p.inventoryQty, inventoryQty: qty }
+      // Through the inventory service so the change lands in inventory history and low-stock alerts fire
+      const r = await adjustInventory({
+        productId: p.id, variantId: variant?.id || null, set: a.set, delta: a.delta, reason: 'api',
+        note: a.note ? `MCP: ${a.note}` : `MCP: ${ctx.key.name}`, actorEmail: `mcp:${ctx.key.name}`
+      }).catch((e: Error) => fail(e.message))
+      await audit(ctx, 'product.updated', 'product', p.id, { name: p.name, variant: variant?.name, inventoryQty: r.after })
+      return { product: p.name, variant: variant?.name, previous: r.before, inventoryQty: r.after }
     }
   },
   {

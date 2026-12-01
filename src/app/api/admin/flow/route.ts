@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { adminRoute, HttpError, parseBody } from '@/lib/api'
-import { FLOW_TEMPLATES, workflowSchema, lintSteps, newId, type Step } from '@/lib/flow/types'
+import { FLOW_TEMPLATES, workflowSchema, lintSteps, withNewIds } from '@/lib/flow/types'
 import { isEventName } from '@/lib/events-catalog'
 import { flowActionCatalog } from '@/lib/flow/catalog'
 import { z } from 'zod'
@@ -15,15 +15,13 @@ export const GET = adminRoute(async () => {
   return { workflows: workflows.map(w => ({ ...w, steps: undefined, stepCount: JSON.parse(w.steps || '[]').length, failed24h: failedMap.get(w.id) || 0, lastRun: w.runs[0] || null })) }
 })
 
-const reId = (steps: Step[]): Step[] => steps.map(s => s.type === 'condition' ? { ...s, id: newId(), then: reId(s.then), else: reId(s.else) } : { ...s, id: newId() })
-
 // POST { template?: key } or a full workflow definition
 export const POST = adminRoute(async (req) => {
   const body = await req.json().catch(() => ({}))
   if (body.template) {
     const t = FLOW_TEMPLATES.find(t => t.key === body.template)
     if (!t) throw new HttpError(404, 'Template not found')
-    const wf = await db.workflow.create({ data: { name: t.name, description: t.description, trigger: t.trigger, steps: JSON.stringify(reId(t.steps)), enabled: false } })
+    const wf = await db.workflow.create({ data: { name: t.name, description: t.description, trigger: t.trigger, steps: JSON.stringify(withNewIds(t.steps)), enabled: false } })
     return { workflow: wf }
   }
   const input = workflowSchema.parse({ steps: [], ...body })

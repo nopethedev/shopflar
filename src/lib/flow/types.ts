@@ -177,6 +177,9 @@ export function lintSteps(steps: Step[], knownActions: Record<string, { fields: 
 
 export const newId = () => Math.random().toString(36).slice(2, 10)
 
+/** Copy a step tree with fresh ids (used when instantiating templates). */
+export const withNewIds = (steps: Step[]): Step[] => steps.map(s => s.type === 'condition' ? { ...s, id: newId(), then: withNewIds(s.then), else: withNewIds(s.else) } : { ...s, id: newId() })
+
 // ---------- Templates ----------
 
 export type FlowTemplate = { key: string; name: string; description: string; trigger: string; steps: Step[] }

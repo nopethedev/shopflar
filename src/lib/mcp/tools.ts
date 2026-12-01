@@ -13,6 +13,7 @@ import { SECTION_CATALOG, defaultConfig, isSectionType } from '@/lib/section-cat
 import { applySectionAction, getEditorSections, pageWhere, withDraft } from '@/lib/page-sections'
 import { ToolError, fail, audit, money, type Tool } from './tool-kit'
 import { STORE_TOOLS } from './tools-store'
+import { OPS_TOOLS } from './tools-ops'
 import { releaseOrderStock } from '@/lib/services/orders'
 
 export type { Tool, ToolCtx } from './tool-kit'
@@ -489,7 +490,7 @@ const CORE_TOOLS: Tool[] = [
   }
 ]
 
-export const TOOLS: Tool[] = [...CORE_TOOLS, ...STORE_TOOLS]
+export const TOOLS: Tool[] = [...CORE_TOOLS, ...STORE_TOOLS, ...OPS_TOOLS]
 
 export { ToolError }
 export const TOOL_BY_NAME = Object.fromEntries(TOOLS.map(t => [t.name, t]))

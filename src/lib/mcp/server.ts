@@ -9,7 +9,7 @@ import { rateLimited } from './keys'
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05']
 
 const INSTRUCTIONS = `You are connected to a Shopflar store. Start with store_overview. \
-Products and campaigns are created as drafts; theme-editor changes stay drafts until publish_page. \
+Products and campaigns are created as drafts, Flow workflows are created disabled, and refunds are preview-only; theme-editor changes stay drafts until publish_page. \
 Use sales_report, low_stock and recent_activity to understand the business. Prefer list_* / get_* tools before changing anything, and confirm destructive-looking changes with the user.`
 
 type RpcRequest = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: any }

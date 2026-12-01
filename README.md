@@ -150,7 +150,7 @@ claude mcp add --transport http shopflar https://YOUR-STORE/api/mcp \
 > *"Create three draft products for a summer sock collection, make a 15% code SUMMER15 that ends Aug 31, draft a launch
 > newsletter, and add a promo-tiles section to the home page."*
 
-56 tools cover products and inventory, categories, discounts, pages, newsletter drafts, orders, customers, reviews, shipping and tax, store settings, themes, apps, reports and the theme editor. It is **safe by
+67 tools cover products and inventory (with history), Flow workflows, customer segments, analytics, refund previews, categories, discounts, pages, newsletter drafts, orders, customers, reviews, shipping and tax, store settings, themes, apps, reports and the theme editor. It is **safe by
 design**: opt-in, scoped keys (read-only or read-write), everything is created as a draft, nothing is hard-deleted, no
 email is sent and no money moves without a human, and every write is audit-logged. See [docs/MCP.md](docs/MCP.md).
 

@@ -78,9 +78,13 @@ export type RefundInput = {
   notifyCustomer?: boolean
 }
 
-export async function refundOrder(orderId: string, input: RefundInput, actor: Actor) {
-  const order = await db.order.findUnique({ where: { id: orderId }, include: { items: true, payments: true } })
-  if (!order) throw new HttpError(404, 'Order not found')
+type RefundableOrder = {
+  total: number; refundedTotal: number; subtotal: number; discountTotal: number; taxTotal: number; shippingTotal: number; paymentStatus: string
+  items: { id: string; name: string; price: number; quantity: number; refundedQty: number }[]
+}
+
+/** Validate a refund request and work out the amount. Pure — moves no money and writes nothing. */
+export function computeRefund(order: RefundableOrder, input: RefundInput) {
   if (!['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus)) throw new HttpError(409, 'Only paid orders can be refunded')
   const remaining = +(order.total - order.refundedTotal).toFixed(2)
   if (remaining <= 0) throw new HttpError(409, 'This order has already been fully refunded')
@@ -104,6 +108,14 @@ export async function refundOrder(orderId: string, input: RefundInput, actor: Ac
 
   const amount = +Math.min(remaining, input.amount != null ? Number(input.amount) : suggested).toFixed(2)
   if (!(amount > 0)) throw new HttpError(422, 'Refund amount must be greater than zero')
+  const fullyRefunded = +(order.refundedTotal + amount).toFixed(2) >= +order.total.toFixed(2)
+  return { lines, amount, remaining, suggested: +suggested.toFixed(2), fullyRefunded }
+}
+
+export async function refundOrder(orderId: string, input: RefundInput, actor: Actor) {
+  const order = await db.order.findUnique({ where: { id: orderId }, include: { items: true, payments: true } })
+  if (!order) throw new HttpError(404, 'Order not found')
+  const { lines, amount, fullyRefunded } = computeRefund(order, input)
 
   // Money first: if the provider refuses, nothing in our records changes
   const provider = order.paymentProvider || 'manual'
@@ -121,7 +133,6 @@ export async function refundOrder(orderId: string, input: RefundInput, actor: Ac
     }
   }
 
-  const fullyRefunded = +(order.refundedTotal + amount).toFixed(2) >= +order.total.toFixed(2)
   const refund = await db.$transaction(async (tx) => {
     const created = await tx.refund.create({
       data: { orderId, amount, reason: input.reason?.slice(0, 500) || null, restock: !!input.restock, lines: JSON.stringify(lines), provider, providerRef, actorEmail: actor?.email || null }
