@@ -45,7 +45,9 @@ export async function POST(req) {
       imageUrl: body.mode === 'image' ? String(body.imageUrl || '') : null,
       clickUrl: body.mode === 'image' ? String(body.clickUrl || '') : null,
       imageAlt: body.mode === 'image' ? String(body.imageAlt || '') : null,
-      accentColor: /^#[0-9a-fA-F]{6}$/.test(body.accentColor || '') ? body.accentColor : '#1a1a1a'
+      accentColor: /^#[0-9a-fA-F]{6}$/.test(body.accentColor || '') ? body.accentColor : '#1a1a1a',
+      audience: body.audience === 'segment' && body.segmentId ? 'segment' : 'subscribers',
+      segmentId: body.audience === 'segment' && body.segmentId ? String(body.segmentId) : null
     }
 
     let campaign
@@ -53,7 +55,7 @@ export async function POST(req) {
       // Only drafts (and never campaigns already fully sent) may be edited
       const existing = await db.newsletterCampaign.findUnique({ where: { id: body.id } })
       if (!existing) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 })
-      if (existing.status === 'sent' || existing.status === 'partial') {
+      if (existing.status === 'sent' || existing.status === 'partial' || existing.status === 'sending') {
         return NextResponse.json({ error: 'This campaign was already sent and can no longer be edited' }, { status: 400 })
       }
       campaign = await db.newsletterCampaign.update({ where: { id: body.id }, data })

@@ -6,26 +6,25 @@ import nodemailer from 'nodemailer'
 import { db } from './db'
 import { logEvent } from './logs'
 
-let transporterCache = null
-let lastConfigCheck = 0
-const CACHE_TTL = 30000 // 30 seconds
+let transporterCache: any = null
 
 // Connection security modes:
 //   'none'  → plain connection (port 25, no encryption — not recommended)
 //   'ssl'   → implicit TLS (port 465 typically)
 //   'tls'   → STARTTLS upgrade (port 587 typically — most common)
+let transporterKey = ''
 async function getSmtpConfig() {
-  const now = Date.now()
-  if (now - lastConfigCheck > CACHE_TTL) {
-    lastConfigCheck = now
-    transporterCache = null
-  }
-  if (transporterCache) return transporterCache
-
+  // Settings are re-read on every send (one small query) so changes in
+  // Admin → Email & SMTP apply immediately; the pooled transporter is only
+  // rebuilt when the configuration actually changed.
   const rows = await db.storeSetting.findMany({
     where: { key: { startsWith: 'smtp_' } }
   })
   const map = new Map(rows.map(r => [r.key, r.value]))
+  const key = rows.map(r => `${r.key}=${r.value}`).sort().join('|')
+  if (transporterCache && key === transporterKey) return transporterCache
+  transporterKey = key
+  transporterCache = null
 
   const host = map.get('smtp_host')
   const port = parseInt(map.get('smtp_port') || '587')

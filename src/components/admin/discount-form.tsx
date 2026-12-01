@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Switch } from '@/components/ui/switch'
@@ -26,8 +26,21 @@ export function DiscountForm() {
     endDate: '',
     usageLimit: '',
     perCustomerLimit: '',
-    isActive: true
+    isActive: true,
+    appliesTo: 'all',
+    productIds: [] as string[],
+    categoryIds: [] as string[]
   })
+  const [catalog, setCatalog] = useState<{ products: any[]; categories: any[] }>({ products: [], categories: [] })
+  const [productQuery, setProductQuery] = useState('')
+  useEffect(() => {
+    Promise.all([
+      fetch('/api/admin/products').then(r => r.json()).catch(() => ({ products: [] })),
+      fetch('/api/admin/categories').then(r => r.json()).catch(() => ({ categories: [] }))
+    ]).then(([p, c]) => setCatalog({ products: p.products || [], categories: c.categories || [] }))
+  }, [])
+  const toggleId = (key: 'productIds' | 'categoryIds', id: string) =>
+    setForm(f => ({ ...f, [key]: f[key].includes(id) ? f[key].filter(x => x !== id) : [...f[key], id] }))
 
   const set = (k: string, v: any) => setForm(f => ({ ...f, [k]: v }))
 
@@ -42,6 +55,7 @@ export function DiscountForm() {
           ...form,
           code: form.code.trim().toUpperCase(),
           value: form.type === 'FREE_SHIPPING' ? 0 : Number(form.value) || 0,
+          appliesTo: form.type === 'FREE_SHIPPING' ? 'all' : form.appliesTo,
           minOrderAmount: form.minOrderAmount ? Number(form.minOrderAmount) : null,
           maxDiscount: form.maxDiscount ? Number(form.maxDiscount) : null,
           startDate: form.startDate || null,
@@ -50,7 +64,10 @@ export function DiscountForm() {
           perCustomerLimit: form.perCustomerLimit ? parseInt(form.perCustomerLimit) : null
         })
       })
-      if (!r.ok) throw new Error((await r.json()).error || 'Failed')
+      if (!r.ok) {
+        const d = await r.json()
+        throw new Error(d.error || 'Failed')
+      }
       toast.success('Discount created', form.code.toUpperCase())
       router.push('/admin/discounts')
       router.refresh()
@@ -171,6 +188,44 @@ export function DiscountForm() {
               )}
             </div>
           </div>
+
+          {form.type !== 'FREE_SHIPPING' && (
+            <div className="sf-card overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#e3e3e3]">
+                <h2 className="sf-section-title">Applies to</h2>
+              </div>
+              <div className="p-4 space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {[['all', 'Entire order'], ['products', 'Specific products'], ['categories', 'Specific categories']].map(([id, label]) => (
+                    <button key={id} type="button" onClick={() => set('appliesTo', id)} className={cn('h-8 px-3 rounded-lg border text-[12px] font-medium', form.appliesTo === id ? 'border-[#1a1a1a] bg-[#fafafa]' : 'border-[#d9d9d9] hover:bg-[#fafafa]')}>{label}</button>
+                  ))}
+                </div>
+                {form.appliesTo === 'products' && (
+                  <div>
+                    <input className="sf-input mb-2" placeholder="Search products" value={productQuery} onChange={e => setProductQuery(e.target.value)} />
+                    <div className="max-h-56 overflow-y-auto border border-[#e3e3e3] rounded-lg divide-y divide-[#f1f1f1]">
+                      {catalog.products.filter(p => p.name.toLowerCase().includes(productQuery.toLowerCase())).slice(0, 100).map(p => (
+                        <label key={p.id} className="flex items-center gap-2 px-3 py-1.5 text-[12px] cursor-pointer hover:bg-[#fafafa]">
+                          <input type="checkbox" checked={form.productIds.includes(p.id)} onChange={() => toggleId('productIds', p.id)} /> {p.name}
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-[#8a8a8a] mt-1">{form.productIds.length} selected — the discount is calculated on these items only.</p>
+                  </div>
+                )}
+                {form.appliesTo === 'categories' && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {catalog.categories.map(c => (
+                      <label key={c.id} className={cn('flex items-center gap-1.5 px-2.5 h-7 rounded-full border text-[12px] cursor-pointer', form.categoryIds.includes(c.id) ? 'border-[#1a1a1a] bg-[#f1f1f1]' : 'border-[#d9d9d9]')}>
+                        <input type="checkbox" className="sr-only" checked={form.categoryIds.includes(c.id)} onChange={() => toggleId('categoryIds', c.id)} /> {c.name}
+                      </label>
+                    ))}
+                    {!catalog.categories.length && <p className="text-[12px] text-[#8a8a8a]">No categories yet.</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="sf-card overflow-hidden">
             <div className="px-4 py-3 border-b border-[#e3e3e3]">

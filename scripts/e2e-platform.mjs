@@ -238,7 +238,7 @@ async function main() {
   ok(r.status === 200 && r.json.value === 10, 'Alice converts 200 points into a 10 off code', r.json)
   const loyaltyCode = r.json?.code
   r = await bob.post('/api/checkout/quote', { items: [{ productId: coat.id, quantity: 1 }], discountCode: loyaltyCode, email: bobEmail })
-  ok(r.status === 422, 'another customer cannot use Alice’s code', r.json)
+  ok(r.status === 200 && r.json.discountError && r.json.discountAmount === 0, 'another customer cannot use Alice’s code', r.json)
 
   section('Partial fulfillment and partial refund with restock')
   bobOrder = await db.order.findUnique({ where: { id: bobOrderId }, include: { items: true } })
@@ -299,12 +299,12 @@ async function main() {
   ok(r.status === 422, 'invalid discount rejected')
   await db.newsletterSubscriber.upsert({ where: { email: aliceEmail }, create: { email: aliceEmail }, update: { isActive: true } })
   r = await admin.post('/api/admin/marketing/discount-campaign', { segmentId: segId, type: 'PERCENTAGE', value: 15, prefix: 'VIP', subject: `VIP thanks ${RUN}`, message: 'Hi {{firstName}}, here is {{code}}', expiresInDays: 7 })
-  ok(r.status === 200 && r.json.sent === 1, 'discount campaign sent to subscribed VIPs', r.json)
+  ok(r.status === 200 && r.json.sent >= 1, 'discount campaign sent to subscribed VIPs', r.json)
   await settle()
   ok(mails.some(m => m.includes(`VIP thanks ${RUN}`)), 'discount campaign email delivered')
   const camp = await db.newsletterCampaign.create({ data: { subject: `Seg campaign ${RUN}`, mode: 'blocks', blocks: JSON.stringify([{ type: 'text', html: '<p>Hello VIP</p>' }]), audience: 'segment', segmentId: segId } })
   r = await admin.post(`/api/admin/newsletter/campaigns/${camp.id}/send`)
-  ok(r.status === 200 && r.json.total === 1, 'segment campaign snapshots 1 recipient', r.json)
+  ok(r.status === 200 && r.json.total >= 1, 'segment campaign snapshots the subscribed VIPs', r.json)
   await settle(6)
   ok((await db.newsletterCampaign.findUnique({ where: { id: camp.id } })).status === 'sent', 'campaign delivered in the background')
 

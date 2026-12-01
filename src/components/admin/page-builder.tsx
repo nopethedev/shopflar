@@ -27,12 +27,13 @@ import {
 } from './builder-parts'
 import { cn } from '@/lib/utils'
 import { toast } from '@/lib/toast'
+import { useBuilderLibrary, LibraryLists, ThemeSettingsPanel, type LibItem } from './builder-library'
 import {
   X, Plus, Search, GripVertical, Eye, EyeOff, Trash2, Copy, ArrowUp, ArrowDown,
   Monitor, Tablet, Smartphone, Undo2, Redo2, Upload, RotateCcw, ExternalLink,
   MousePointerClick, Layers, Lock, ChevronDown, RefreshCw, Sparkles, Settings2,
   PanelLeft, PanelRight, Save, Check, AlertTriangle, Loader2
-} from 'lucide-react'
+, Bookmark } from 'lucide-react'
 
 const DEVICES = [
   { id: 'desktop', icon: Monitor, label: 'Desktop', width: '100%' },
@@ -98,6 +99,7 @@ export function PageBuilder({
   const [addingType, setAddingType] = useState<string | null>(null)
   const [insertIndex, setInsertIndex] = useState<number | null>(null)
   const [showTemplates, setShowTemplates] = useState(false)
+  const lib = useBuilderLibrary()
   const [showLeft, setShowLeft] = useState(true)
   const [showRight, setShowRight] = useState(true)
   const [previewKey, setPreviewKey] = useState(0)
@@ -339,11 +341,15 @@ export function PageBuilder({
     }
   }
 
-  const applyTemplate = async (template: any) => {
+  const applyTemplate = async (template: any) => applyItems(template.name, template.sections.map((type: string) => ({ type, config: defaultConfig(type) })))
+
+  // Insert a list of {type, config} — starter templates, your templates, saved sections
+  const applyItems = async (name: string, items: LibItem[]) => {
+    const template = { name }
     setShowTemplates(false)
     const created: Sec[] = []
     try {
-      for (const type of template.sections) created.push(await createSection(type, defaultConfig(type)))
+      for (const it of items) created.push(await createSection(it.type, JSON.parse(JSON.stringify(it.config || defaultConfig(it.type)))))
     } catch (e: any) {
       toast.error('Template partly applied', e.message)
     }
@@ -927,6 +933,7 @@ export function PageBuilder({
                       <IconBtn title="Move up" disabled={visible.findIndex(s => s.id === selected.id) === 0} onClick={() => moveSection(selected.id, -1)}><ArrowUp className="h-3.5 w-3.5" /></IconBtn>
                       <IconBtn title="Move down" disabled={visible.findIndex(s => s.id === selected.id) === visible.length - 1} onClick={() => moveSection(selected.id, 1)}><ArrowDown className="h-3.5 w-3.5" /></IconBtn>
                       <IconBtn title="Duplicate (⌘D)" onClick={() => duplicateSection(selected.id)}><Copy className="h-3.5 w-3.5" /></IconBtn>
+                      <IconBtn title="Save to library (reuse on any page)" onClick={() => lib.saveSection(selected.sectionType, selected.config, metaFor(selected.sectionType)?.label || selected.sectionType)}><Bookmark className="h-3.5 w-3.5" /></IconBtn>
                       <IconBtn title={selected.isVisible ? 'Hide' : 'Show'} onClick={() => toggleVisible(selected.id)}>{selected.isVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}</IconBtn>
                       <IconBtn title="Remove (Del)" danger onClick={() => removeSection(selected.id)}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
                       <IconBtn title="Close" onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></IconBtn>
@@ -1015,8 +1022,12 @@ export function PageBuilder({
                       </ul>
                     </div>
                     <button onClick={() => setShowTemplates(true)} className="sf-btn sf-btn-secondary w-full">
-                      <Sparkles className="h-3.5 w-3.5" /> Browse templates
+                      <Sparkles className="h-3.5 w-3.5" /> Templates &amp; saved sections
                     </button>
+                    <button onClick={() => lib.savePageAsTemplate(pageType, pageId)} disabled={!visible.length} className="sf-btn sf-btn-secondary w-full">
+                      <Bookmark className="h-3.5 w-3.5" /> Save page as template
+                    </button>
+                    <ThemeSettingsPanel onSaved={() => refreshPreview()} />
                     <Link href="/admin/appearance" className="sf-btn sf-btn-secondary w-full">
                       <Settings2 className="h-3.5 w-3.5" /> Colors & typography
                     </Link>
@@ -1059,6 +1070,9 @@ export function PageBuilder({
                   </div>
                 </button>
               ))}
+            </div>
+            <div className="border-t border-[#e3e3e3]">
+              <LibraryLists lib={lib} onApply={applyItems} labelFor={(t) => metaFor(t)?.label || t} />
             </div>
           </div>
         </div>

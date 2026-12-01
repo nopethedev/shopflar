@@ -5,26 +5,36 @@ import Link from 'next/link'
 import { Minus, Plus, X, ShoppingBag, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import { toast } from '@/lib/toast'
+import { CartRecommendations } from './cart-recommendations'
 
 export function CartDrawer({ open, onOpenChange }) {
-  const { items, updateQuantity, removeItem, clear } = useCart()
+  const { items, updateQuantity, removeItem, clear, guestId } = useCart()
   const subtotal = items.reduce((sum, it) => sum + it.price * it.quantity, 0)
-  const freeShippingThreshold = 75
-  const remaining = Math.max(0, freeShippingThreshold - subtotal)
-  const progress = Math.min(100, (subtotal / freeShippingThreshold) * 100)
-
-  // Sync to server when items change
+  // Lowest free-shipping threshold of the store's active shipping methods (none = no bar)
+  const [freeShippingThreshold, setThreshold] = useState<number | null>(null)
   useEffect(() => {
-    if (items.length === 0) return
-    fetch('/api/cart/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items })
+    fetch('/api/shipping/methods').then(r => r.json()).then(d => {
+      const t = (d.methods || []).map(m => m.freeShippingThreshold).filter(v => typeof v === 'number' && v > 0)
+      setThreshold(t.length ? Math.min(...t) : null)
     }).catch(() => {})
-  }, [items])
+  }, [])
+  const remaining = freeShippingThreshold ? Math.max(0, freeShippingThreshold - subtotal) : 0
+  const progress = freeShippingThreshold ? Math.min(100, (subtotal / freeShippingThreshold) * 100) : 0
+
+  // Mirror the cart on the server (abandoned-checkout recovery, analytics)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      fetch('/api/cart/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId, items: items.map(i => ({ productId: i.productId, variantId: i.variantId || null, quantity: i.quantity })) })
+      }).catch(() => {})
+    }, 800)
+    return () => clearTimeout(t)
+  }, [items, guestId])
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -36,7 +46,7 @@ export function CartDrawer({ open, onOpenChange }) {
           </SheetTitle>
         </SheetHeader>
 
-        {items.length > 0 && (
+        {items.length > 0 && freeShippingThreshold && (
           <div className="px-5 py-3 bg-muted/40 border-b">
             {remaining > 0 ? (
               <p className="text-xs text-muted-foreground">
@@ -124,6 +134,8 @@ export function CartDrawer({ open, onOpenChange }) {
                 </div>
               ))}
             </div>
+
+            <CartRecommendations productIds={items.map(i => i.productId)} onNavigate={() => onOpenChange(false)} />
 
             <div className="border-t px-5 py-4 space-y-3">
               <div className="flex items-center justify-between text-sm">

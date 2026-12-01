@@ -9,7 +9,10 @@ export const useCart = create(
     (set, get) => ({
       items: [],
       guestId: null,
+      discountCode: '',
       isOpen: false,
+
+      setDiscountCode: (code) => set({ discountCode: String(code || '').toUpperCase().trim() }),
 
       setOpen: (open) => set({ isOpen: open }),
 
@@ -50,7 +53,7 @@ export const useCart = create(
         set({ items: get().items.filter(it => !(it.productId === productId && it.variantId === variantId)) })
       },
 
-      clear: () => set({ items: [] }),
+      clear: () => set({ items: [], discountCode: '' }),
 
       count: () => get().items.reduce((n, it) => n + it.quantity, 0),
 
@@ -58,7 +61,7 @@ export const useCart = create(
     }),
     {
       name: 'shopflar-cart',
-      partialize: (s) => ({ items: s.items, guestId: s.guestId })
+      partialize: (s) => ({ items: s.items, guestId: s.guestId, discountCode: s.discountCode })
     }
   )
 )

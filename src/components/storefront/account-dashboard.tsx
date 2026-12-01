@@ -1,7 +1,8 @@
 'use client'
 import Link from 'next/link'
 import { useState } from 'react'
-import { User, ShoppingBag, MapPin, Heart, Settings, LogOut, Package } from 'lucide-react'
+import { User, ShoppingBag, MapPin, Heart, Settings, LogOut, Package, Gift } from 'lucide-react'
+import { AccountRewards } from './account-rewards'
 import { Button } from '@/components/ui/button'
 import { useRouter } from 'next/navigation'
 import { toast } from '@/lib/toast'
@@ -24,6 +25,7 @@ export function AccountDashboard({ user, orders, addresses, wishlistItems }) {
     { id: 'orders', label: 'My Orders', icon: ShoppingBag },
     { id: 'addresses', label: 'Addresses', icon: MapPin },
     { id: 'wishlist', label: 'Wishlist', icon: Heart },
+    { id: 'rewards', label: 'Rewards', icon: Gift },
     { id: 'settings', label: 'Settings', icon: Settings }
   ]
 
@@ -172,6 +174,13 @@ export function AccountDashboard({ user, orders, addresses, wishlistItems }) {
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {tab === 'rewards' && (
+          <div>
+            <h2 className="text-xl font-semibold mb-4">Rewards</h2>
+            <AccountRewards />
           </div>
         )}
 

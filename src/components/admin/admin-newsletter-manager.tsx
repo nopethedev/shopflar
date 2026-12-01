@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils'
 
 const STATUS_META: Record<string, { label: string; icon: any; cls: string }> = {
   draft: { label: 'Draft', icon: PenLine, cls: 'sf-badge-neutral' },
+  scheduled: { label: 'Scheduled', icon: Clock, cls: 'sf-badge-warning' },
   sending: { label: 'Sending', icon: Clock, cls: 'sf-badge-info' },
   sent: { label: 'Sent', icon: CircleCheck, cls: 'sf-badge-success' },
   partial: { label: 'Partial', icon: CircleAlert, cls: 'sf-badge-warning' },
@@ -221,6 +222,11 @@ export function AdminNewsletterManager({ subscribers, store }) {
                               {needsAttention && (
                                 <button onClick={() => resume(c.id)} disabled={resumingId === c.id} className="sf-btn sf-btn-secondary h-7 px-2 text-[11px]" title="Resume send">
                                   {resumingId === c.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlayCircle className="h-3 w-3" />} Resume
+                                </button>
+                              )}
+                              {c.status === 'scheduled' && (
+                                <button onClick={async () => { const r = await fetch(`/api/admin/newsletter/campaigns/${c.id}/send`, { method: 'DELETE' }); if (r.ok) { toast.success('Unscheduled'); router.refresh() } }} className="sf-btn sf-btn-secondary h-7 px-2 text-[11px]" title={c.scheduledAt ? `Scheduled for ${new Date(c.scheduledAt).toLocaleString()}` : ''}>
+                                  Unschedule
                                 </button>
                               )}
                               <button onClick={() => editCampaign(c.id)} className="p-1.5 rounded-md hover:bg-[#f1f1f1] text-[#616161]" title="Open campaign">

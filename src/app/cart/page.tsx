@@ -4,49 +4,20 @@ import { useCart } from '@/lib/cart-store'
 import { Minus, Plus, X, ShoppingBag, ArrowRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useState } from 'react'
+import { useQuote } from '@/lib/use-quote'
 import { toast } from '@/lib/toast'
 
 export default function CartPage() {
-  const { items, updateQuantity, removeItem, clear } = useCart()
-  const [discountCode, setDiscountCode] = useState('')
-  const [discountApplied, setDiscountApplied] = useState(null)
-  const [validating, setValidating] = useState(false)
-
+  const { items, updateQuantity, removeItem, clear, discountCode: savedCode, setDiscountCode: saveCode } = useCart()
+  const [discountCode, setDiscountCode] = useState(savedCode || '')
   const subtotal = items.reduce((sum, it) => sum + it.price * it.quantity, 0)
-  const discountAmount = discountApplied
-    ? discountApplied.type === 'PERCENTAGE'
-      ? subtotal * (discountApplied.value / 100)
-      : discountApplied.type === 'FIXED_AMOUNT'
-        ? Math.min(discountApplied.value, subtotal)
-        : 0
-    : 0
-  const finalTotal = subtotal - discountAmount
-  const freeShipThreshold = 75
-  const freeShip = finalTotal >= freeShipThreshold
-  const shipping = freeShip ? 0 : (subtotal > 0 ? 8 : 0)
+  // Totals come from the server so the cart shows exactly what checkout will charge
+  const { quote, error: quoteError, loading: quoting } = useQuote(items, { discountCode: savedCode })
+  const codeError = quote?.discountError || null
 
-  const applyDiscount = async () => {
+  const applyDiscount = () => {
     if (!discountCode) return
-    setValidating(true)
-    try {
-      const r = await fetch('/api/discounts/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: discountCode, subtotal })
-      })
-      const d = await r.json()
-      if (d.valid) {
-        setDiscountApplied(d.discount)
-        toast.success('Discount applied', `${d.discount.code} — ${d.discount.type === 'PERCENTAGE' ? `${d.discount.value}% off` : d.discount.type === 'FREE_SHIPPING' ? 'Free shipping' : `$${d.discount.value} off`}`)
-      } else {
-        toast.error('Invalid code', d.error || 'Discount is not valid')
-        setDiscountApplied(null)
-      }
-    } catch {
-      toast.error('Could not validate code')
-    } finally {
-      setValidating(false)
-    }
+    saveCode(discountCode)
   }
 
   if (items.length === 0) {
@@ -144,14 +115,18 @@ export default function CartPage() {
                   placeholder="Enter code"
                   className="flex-1 h-10 px-3 rounded-md border border-input bg-background text-sm"
                 />
-                <Button variant="outline" size="sm" onClick={applyDiscount} disabled={validating || !discountCode}>
-                  {validating ? '...' : 'Apply'}
+                <Button variant="outline" size="sm" onClick={applyDiscount} disabled={quoting || !discountCode}>
+                  {quoting && savedCode ? '...' : 'Apply'}
                 </Button>
               </div>
-              {discountApplied && (
-                <p className="text-xs text-emerald-600 mt-1.5">✓ {discountApplied.code} applied</p>
+              {quote?.discountCode && !codeError && (
+                <p className="text-xs text-emerald-600 mt-1.5 flex items-center justify-between">✓ {quote.discountCode} applied <button className="underline text-muted-foreground" onClick={() => { saveCode(''); setDiscountCode('') }}>Remove</button></p>
               )}
-              <p className="text-xs text-muted-foreground mt-1.5">Try: <button onClick={() => setDiscountCode('WELCOME10')} className="font-mono hover:underline">WELCOME10</button></p>
+              {codeError && (
+                <p className="text-xs text-destructive mt-1.5 flex items-center justify-between">{codeError} <button className="underline" onClick={() => { saveCode(''); setDiscountCode('') }}>Remove</button></p>
+              )}
+              {quoteError && <p className="text-xs text-destructive mt-1.5">{quoteError}</p>}
+              {quote && quote.referralPercent > 0 && <p className="text-xs text-emerald-600 mt-1.5">✓ Referral reward: {quote.referralPercent}% off your first order</p>}
             </div>
 
             <div className="space-y-2 text-sm border-t border-border pt-4">
@@ -159,23 +134,19 @@ export default function CartPage() {
                 <span className="text-muted-foreground">Subtotal</span>
                 <span className="font-medium">${subtotal.toFixed(2)}</span>
               </div>
-              {discountAmount > 0 && (
+              {quote && quote.discountAmount > 0 && (
                 <div className="flex items-center justify-between text-emerald-600">
                   <span>Discount</span>
-                  <span>−${discountAmount.toFixed(2)}</span>
+                  <span>−${quote.discountAmount.toFixed(2)}</span>
                 </div>
               )}
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Shipping</span>
-                <span className="font-medium">{shipping === 0 ? 'Free' : `$${shipping.toFixed(2)}`}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Taxes</span>
+                <span className="text-muted-foreground">Shipping &amp; taxes</span>
                 <span className="text-muted-foreground">Calculated at checkout</span>
               </div>
               <div className="border-t border-border pt-3 flex items-center justify-between">
-                <span className="font-semibold">Total</span>
-                <span className="font-semibold text-lg">${(finalTotal + shipping).toFixed(2)}</span>
+                <span className="font-semibold">Estimated total</span>
+                <span className="font-semibold text-lg">${(quote ? quote.subtotal - quote.discountAmount : subtotal).toFixed(2)}</span>
               </div>
             </div>
 

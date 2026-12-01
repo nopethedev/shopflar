@@ -14,7 +14,7 @@ import {
   ArrowLeft, Save, Send, Loader2, Monitor, Smartphone, Eye, RefreshCw,
   Heading2, Type as TypeIcon, Image as ImageIcon, MousePointerClick, Minus, MoveVertical,
   GripVertical, Trash2, Copy, Settings, FlaskConical, TriangleAlert, CheckCircle2
-} from 'lucide-react'
+, Sparkles } from 'lucide-react'
 
 const BLOCK_META = {
   heading: { label: 'Heading', icon: Heading2 },
@@ -40,6 +40,46 @@ export function NewsletterEditor({ campaign: initial, subscriberCount, store, on
   const [testing, setTesting] = useState(false)
   const [sendDialog, setSendDialog] = useState(null) // { phase, sent, failed, remaining, total, error }
   const abortRef = useRef(false)
+  const [segments, setSegments] = useState([])
+  const [scheduleAt, setScheduleAt] = useState('')
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiGoal, setAiGoal] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  useEffect(() => { fetch('/api/admin/segments').then(r => r.json()).then(d => setSegments(d.segments || [])).catch(() => {}) }, [])
+  const audienceCount = campaign.audience === 'segment'
+    ? (segments.find(s => s.id === campaign.segmentId)?.count ?? 0)
+    : subscriberCount
+  const audienceLabel = campaign.audience === 'segment' ? `segment (≤${audienceCount})` : `${subscriberCount}`
+
+  const draftWithAi = async () => {
+    setAiBusy(true)
+    try {
+      const r = await fetch('/api/admin/ai/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task: 'campaign', input: { goal: aiGoal, createDraft: false } }) })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'AI draft failed')
+      set({ subject: d.subject, preheader: d.preheader, mode: 'blocks', blocks: d.blocks })
+      setAiOpen(false)
+      toast.success('Draft written by AI', 'Review the copy, then save')
+    } catch (e) {
+      toast.error('AI draft failed', e.message)
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  const schedule = async () => {
+    const err = validate()
+    if (err) { toast.error(err); return }
+    if (!scheduleAt) { toast.error('Pick a date and time'); return }
+    const id = await saveDraft(true)
+    if (!id) return
+    const r = await fetch(`/api/admin/newsletter/campaigns/${id}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scheduledAt: new Date(scheduleAt).toISOString() }) })
+    const d = await r.json()
+    if (!r.ok) { toast.error('Could not schedule', d.error); return }
+    toast.success('Campaign scheduled', `${new Date(d.scheduled).toLocaleString()} · ${d.recipients} recipients`)
+    onSaved?.()
+    onBack?.()
+  }
 
   const set = (patch) => { setCampaign(c => ({ ...c, ...patch })); setDirty(true) }
   const setBlock = (i, patch) => {
@@ -118,7 +158,7 @@ export function NewsletterEditor({ campaign: initial, subscriberCount, store, on
   const startSend = async () => {
     const err = validate()
     if (err) { toast.error(err); return }
-    if (!confirm(`Send "${campaign.subject}" to ${subscriberCount} subscriber${subscriberCount === 1 ? '' : 's'}?`)) return
+    if (!confirm(campaign.audience === 'segment' ? `Send "${campaign.subject}" to the subscribed customers in this segment?` : `Send "${campaign.subject}" to ${subscriberCount} subscriber${subscriberCount === 1 ? '' : 's'}?`)) return
     abortRef.current = false
     setSendDialog({ phase: 'starting', sent: 0, failed: 0, remaining: 0, total: subscriberCount })
     try {
@@ -235,13 +275,14 @@ export function NewsletterEditor({ campaign: initial, subscriberCount, store, on
           <button onClick={() => set({ mode: 'blocks' })} className={`px-3 py-2 text-xs font-medium ${campaign.mode === 'blocks' ? 'bg-foreground text-background' : 'hover:bg-muted'}`}>Blocks</button>
           <button onClick={() => set({ mode: 'image' })} className={`px-3 py-2 text-xs font-medium ${campaign.mode === 'image' ? 'bg-foreground text-background' : 'hover:bg-muted'}`}>Full image</button>
         </div>
+        <Button variant="outline" size="sm" onClick={() => setAiOpen(true)}><Sparkles className="h-3.5 w-3.5 mr-1.5" /> Write with AI</Button>
         <Button variant="outline" size="sm" onClick={() => setTestDialog(true)}><FlaskConical className="h-3.5 w-3.5 mr-1.5" /> Test</Button>
         <Button variant="outline" size="sm" onClick={() => saveDraft()} disabled={saving}>
           {saving ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
           {dirty ? 'Save' : 'Saved'}
         </Button>
         <Button size="sm" onClick={startSend} disabled={saving}>
-          <Send className="h-3.5 w-3.5 mr-1.5" /> Send to {subscriberCount}
+          <Send className="h-3.5 w-3.5 mr-1.5" /> Send to {audienceLabel}
         </Button>
       </div>
 
@@ -378,9 +419,21 @@ export function NewsletterEditor({ campaign: initial, subscriberCount, store, on
                     <p className="font-medium text-foreground">What subscribers see</p>
                     <p>Header with your store name & logo, the content above, and an unsubscribe link in the footer. Every email is personalized with its own unsubscribe link.</p>
                   </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">Recipients</span>
-                    <Badge variant="secondary">{subscriberCount} active</Badge>
+                  <div className="space-y-2">
+                    <Label className="text-xs">Audience</Label>
+                    <select className="w-full h-9 rounded-md border border-input bg-background px-2 text-sm" value={campaign.audience === 'segment' ? campaign.segmentId : ''} onChange={(e) => set(e.target.value ? { audience: 'segment', segmentId: e.target.value } : { audience: 'subscribers', segmentId: '' })}>
+                      <option value="">All subscribers ({subscriberCount})</option>
+                      {segments.map(s => <option key={s.id} value={s.id}>Segment: {s.name} ({s.count} customers)</option>)}
+                    </select>
+                    <p className="text-[11px] text-muted-foreground">Segments only reach customers who are subscribed to marketing email.</p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs">Schedule (optional)</Label>
+                    <div className="flex gap-2">
+                      <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="text-xs" />
+                      <Button variant="outline" size="sm" onClick={schedule} disabled={!scheduleAt || saving}>Schedule</Button>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">Sent automatically in the background at that time.</p>
                   </div>
                 </>
               ) : (
@@ -390,6 +443,19 @@ export function NewsletterEditor({ campaign: initial, subscriberCount, store, on
           </div>
         </div>
       </div>
+
+      {/* ===== AI draft dialog ===== */}
+      <Dialog open={aiOpen} onOpenChange={setAiOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Write this campaign with AI</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <Label className="text-xs">What is the email for?</Label>
+            <textarea className="w-full min-h-24 rounded-md border border-input p-2 text-sm" value={aiGoal} onChange={(e) => setAiGoal(e.target.value)} placeholder="Launch our new winter collection, 15% off with code WINTER15 until Sunday" />
+            <p className="text-[11px] text-muted-foreground">Uses your configured AI provider and your real published products. Replaces the current content.</p>
+            <Button onClick={draftWithAi} disabled={aiBusy || aiGoal.trim().length < 3} className="w-full">{aiBusy ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1.5" />} Write draft</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ===== Test dialog ===== */}
       <Dialog open={testDialog} onOpenChange={setTestDialog}>
@@ -487,7 +553,9 @@ function normalize(c) {
     imageUrl: c.imageUrl || '',
     clickUrl: c.clickUrl || '',
     imageAlt: c.imageAlt || '',
-    accentColor: c.accentColor || '#1a1a1a'
+    accentColor: c.accentColor || '#1a1a1a',
+    audience: c.audience === 'segment' ? 'segment' : 'subscribers',
+    segmentId: c.segmentId || ''
   }
 }
 

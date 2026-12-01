@@ -18,6 +18,11 @@ export function useSession() {
   useEffect(() => {
     let mounted = true
     initGuestId()
+    // Referral links (?ref=CODE) — remembered for 30 days, applied server-side at checkout
+    try {
+      const ref = new URLSearchParams(window.location.search).get('ref')
+      if (ref && /^[A-Za-z0-9]{3,32}$/.test(ref)) document.cookie = `sf_ref=${ref.toUpperCase()}; path=/; max-age=${60 * 60 * 24 * 30}; samesite=lax`
+    } catch {}
     fetch('/api/auth/me')
       .then(r => r.ok ? r.json() : null)
       .then(d => {

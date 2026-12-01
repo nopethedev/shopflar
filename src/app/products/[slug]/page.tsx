@@ -77,20 +77,15 @@ export default async function ProductPage({ params }) {
     }
   }
 
-  // Related products
-  const catIds = product.categories.map(c => c.categoryId)
-  const related = await db.product.findMany({
-    where: {
-      status: 'PUBLISHED',
-      id: { not: product.id },
-      OR: [
-        { categories: { some: { categoryId: { in: catIds } } } },
-        { tags: { some: { tag: { in: product.tags.map(t => t.tag) } } } }
-      ]
-    },
-    include: { images: true, categories: { include: { category: true } }, variants: true, mysteryCrate: true },
-    take: 4
-  })
+  // Recommendations: frequently bought together (real order data), then same
+  // category best sellers, then featured — see lib/services/recommendations.ts
+  const { recommendedProductIds } = await import('@/lib/services/recommendations')
+  const recIds = await recommendedProductIds([product.id], 4)
+  const relatedRows = recIds.length ? await db.product.findMany({
+    where: { id: { in: recIds } },
+    include: { images: true, categories: { include: { category: true } }, variants: true, mysteryCrate: true }
+  }) : []
+  const related = recIds.map(id => relatedRows.find(p => p.id === id)).filter(Boolean) as typeof relatedRows
 
   const crumbs = [
     { label: 'Home', href: '/' },

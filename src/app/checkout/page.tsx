@@ -13,9 +13,10 @@ import { ShoppingBag, Lock, ChevronRight, CreditCard } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { COUNTRIES } from '@/lib/countries'
 import { useSession } from '@/components/storefront/session-provider'
+import { useQuote } from '@/lib/use-quote'
 
 export default function CheckoutPage() {
-  const { items, clear } = useCart()
+  const { items, clear, guestId, discountCode: savedCode, setDiscountCode: saveCode } = useCart()
   const router = useRouter()
   const { user } = useSession()
   const [loading, setLoading] = useState(false)
@@ -24,7 +25,7 @@ export default function CheckoutPage() {
   const [shippingAddress, setShippingAddress] = useState(null)
   const [form, setForm] = useState({
     email: '', firstName: '', lastName: '', address1: '', address2: '', city: '', state: '', postalCode: '', country: 'US', phone: '',
-    shippingMethodId: '', paymentProvider: 'cod', discountCode: '', notes: '',
+    shippingMethodId: '', paymentProvider: 'cod', discountCode: savedCode || '', notes: '',
     createAccount: false, password: ''
   })
   const [errors, setErrors] = useState({})
@@ -38,13 +39,36 @@ export default function CheckoutPage() {
   }, [user])
 
   const subtotal = items.reduce((sum, it) => sum + it.price * it.quantity, 0)
+  // Only offer methods that ship to the chosen country
+  const shipsTo = (m, country) => {
+    let list = []
+    try { list = JSON.parse(m.countries || '["ALL"]') } catch { list = String(m.countries || 'ALL').split(',').map(x => x.trim()) }
+    if (!Array.isArray(list)) list = [String(list)]
+    return list.includes('ALL') || !country || list.includes(country)
+  }
+  const availableMethods = shippingMethods.filter(m => shipsTo(m, form.country))
+  useEffect(() => {
+    if (form.shippingMethodId && !availableMethods.some(m => m.id === form.shippingMethodId)) setForm(f => ({ ...f, shippingMethodId: '' }))
+  }, [form.country, shippingMethods]) // eslint-disable-line react-hooks/exhaustive-deps
   const selectedShip = shippingMethods.find(m => m.id === form.shippingMethodId)
-  const shippingCost = selectedShip
-    ? selectedShip.freeShippingThreshold && subtotal >= selectedShip.freeShippingThreshold
-      ? 0
-      : selectedShip.price
-    : 0
-  const total = subtotal + shippingCost
+  // Exact totals from the server: discount, referral reward, shipping and tax
+  const { quote, error: quoteError } = useQuote(items, {
+    discountCode: savedCode, shippingMethodId: form.shippingMethodId, country: form.country, state: form.state, email: form.email
+  })
+  const shippingCost = quote ? quote.shippingTotal : (selectedShip ? (selectedShip.freeShippingThreshold && subtotal >= selectedShip.freeShippingThreshold ? 0 : selectedShip.price) : 0)
+  const total = quote ? quote.total : subtotal + shippingCost
+  const [codeInput, setCodeInput] = useState(savedCode || '')
+  useEffect(() => { set('discountCode', savedCode || '') }, [savedCode]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Once the shopper types a valid email, save the cart with it so an
+  // abandoned checkout can be recovered (Marketing → Abandoned checkouts).
+  const syncEmail = () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) return
+    fetch('/api/cart/sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ guestId, email: form.email, items: items.map(i => ({ productId: i.productId, variantId: i.variantId || null, quantity: i.quantity })) })
+    }).catch(() => {})
+  }
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
 
@@ -91,7 +115,8 @@ export default function CheckoutPage() {
           phone: form.phone,
           shippingMethodId: form.shippingMethodId,
           paymentProvider: form.paymentProvider,
-          discountCode: form.discountCode,
+          discountCode: quote?.discountError ? undefined : (savedCode || undefined),
+          guestId,
           notes: form.notes,
           createAccount: form.createAccount,
           password: form.password
@@ -158,7 +183,7 @@ export default function CheckoutPage() {
             </div>
             <div className="grid gap-3">
               <Field label="Email" required error={errors.email}>
-                <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="you@example.com" />
+                <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} onBlur={syncEmail} placeholder="you@example.com" />
               </Field>
               {!user && (
                 <div className="flex items-center gap-2 pt-1">
@@ -234,10 +259,12 @@ export default function CheckoutPage() {
             <h2 className="text-lg font-semibold mb-3">Shipping Method</h2>
             {shippingMethods.length === 0 ? (
               <p className="text-sm text-muted-foreground">Loading shipping options...</p>
+            ) : availableMethods.length === 0 ? (
+              <p className="text-sm text-destructive">Sorry — we don't ship to this country yet.</p>
             ) : (
               <RadioGroup value={form.shippingMethodId} onValueChange={(v) => set('shippingMethodId', v)}>
                 <div className="space-y-2">
-                  {shippingMethods.map(m => {
+                  {availableMethods.map(m => {
                     const cost = m.freeShippingThreshold && subtotal >= m.freeShippingThreshold ? 0 : m.price
                     return (
                       <label
@@ -324,18 +351,35 @@ export default function CheckoutPage() {
 
             <Separator className="my-4" />
 
+            <div className="mb-4">
+              <div className="flex gap-2">
+                <Input value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} placeholder="Discount code" aria-label="Discount code" />
+                <Button type="button" variant="outline" onClick={() => saveCode(codeInput)} disabled={!codeInput}>Apply</Button>
+              </div>
+              {savedCode && quote?.discountError && <p className="text-xs text-destructive mt-1.5 flex justify-between">{quote.discountError} <button type="button" className="underline" onClick={() => { saveCode(''); setCodeInput('') }}>Remove</button></p>}
+              {quote?.discountCode && <p className="text-xs text-emerald-600 mt-1.5 flex justify-between">✓ {quote.discountCode} applied <button type="button" className="underline text-muted-foreground" onClick={() => { saveCode(''); setCodeInput('') }}>Remove</button></p>}
+              {quote && quote.referralPercent > 0 && <p className="text-xs text-emerald-600 mt-1.5">✓ Referral reward: {quote.referralPercent}% off your first order</p>}
+              {quoteError && <p className="text-xs text-destructive mt-1.5">{quoteError}</p>}
+            </div>
+
             <div className="space-y-1.5 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Subtotal</span>
-                <span>${subtotal.toFixed(2)}</span>
+                <span>${(quote?.subtotal ?? subtotal).toFixed(2)}</span>
               </div>
+              {quote && quote.discountAmount > 0 && (
+                <div className="flex justify-between text-emerald-600">
+                  <span>Discount{quote.discountCode ? ` (${quote.discountCode})` : ''}</span>
+                  <span>−${quote.discountAmount.toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Shipping</span>
-                <span>{shippingCost === 0 ? 'Free' : `$${shippingCost.toFixed(2)}`}</span>
+                <span>{!form.shippingMethodId ? 'Select a method' : shippingCost === 0 ? 'Free' : `$${shippingCost.toFixed(2)}`}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Tax</span>
-                <span className="text-muted-foreground">Calculated after payment</span>
+                <span className="text-muted-foreground">Tax{quote && quote.taxRate ? ` (${quote.taxRate}%)` : ''}</span>
+                <span>{quote ? `$${quote.taxTotal.toFixed(2)}` : '—'}</span>
               </div>
             </div>
 
@@ -369,14 +413,15 @@ export default function CheckoutPage() {
   )
 }
 
-function Field({ label, required, error, children }) {
+// The wrapping <label> associates the text with its input (screen readers, click-to-focus)
+function Field({ label, required = false, error = null, children }: { label: string; required?: boolean; error?: any; children: any }) {
   return (
-    <div>
-      <Label className="text-xs font-medium mb-1.5 block">
-        {label} {required && <span className="text-destructive">*</span>}
-      </Label>
+    <label className="block">
+      <span className="text-xs font-medium mb-1.5 block">
+        {label} {required && <span className="text-destructive" aria-hidden="true">*</span>}
+      </span>
       {children}
-      {error && <p className="text-xs text-destructive mt-1">{error}</p>}
-    </div>
+      {error && <span role="alert" className="text-xs text-destructive mt-1 block">{error}</span>}
+    </label>
   )
 }

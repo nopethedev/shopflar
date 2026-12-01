@@ -21,17 +21,25 @@ export const POST = route(async (req) => {
   const email = (b.email || user?.email || '').toLowerCase().trim()
   const ref = (await cookies()).get('sf_ref')?.value
   const referral = !b.discountCode && email ? await resolveReferral(ref, email).catch(() => null) : null
+  const calc = (discountCode?: string, ref = referral) => calculateOrder({
+    items: b.items, discountCode, shippingMethodId: b.shippingMethodId || undefined,
+    country: b.country, region: b.state, customerEmail: email || null, userId: user?.id || null, referral: ref
+  })
+  const shape = (c: any, extra: Record<string, unknown> = {}) => ({
+    subtotal: c.subtotal, discountAmount: c.discountAmount, discountCode: c.discountCode, shippingTotal: c.shippingTotal,
+    taxRate: c.taxRate, taxTotal: c.taxTotal, total: c.total, referralPercent: c.referralApplied || 0, ...extra
+  })
   try {
-    const calc = await calculateOrder({
-      items: b.items, discountCode: b.discountCode || undefined, shippingMethodId: b.shippingMethodId || undefined,
-      country: b.country, region: b.state, customerEmail: email || null, userId: user?.id || null, referral
-    })
-    return {
-      subtotal: calc.subtotal, discountAmount: calc.discountAmount, discountCode: calc.discountCode, shippingTotal: calc.shippingTotal,
-      taxRate: calc.taxRate, taxTotal: calc.taxTotal, total: calc.total, referralPercent: calc.referralApplied || 0
-    }
+    return shape(await calc(b.discountCode || undefined))
   } catch (e: any) {
-    // Business-rule failures (bad code, out of stock) are shown inline
+    // If only the code is the problem, still return totals and flag the code
+    if (b.discountCode) {
+      try {
+        const withoutCode = await calc(undefined, email ? await resolveReferral(ref, email).catch(() => null) : null)
+        return shape(withoutCode, { discountError: e.message })
+      } catch { /* the problem is elsewhere */ }
+    }
+    // Business-rule failures (shipping, stock) are shown inline
     return Response.json({ error: e.message }, { status: 422 })
   }
 })

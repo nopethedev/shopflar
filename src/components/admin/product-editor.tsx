@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AiDescriptionButton, AiCategoriesButton } from './product-ai-tools'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Card } from '@/components/ui/card'
@@ -87,6 +88,24 @@ export function ProductEditor({ product, categories }) {
       }]
     }))
     setNewVariantOpt({ name: '', value: '' })
+  }
+
+  // Generate every combination of option values (Size × Color …)
+  const [optionGroups, setOptionGroups] = useState([{ name: 'Size', values: '' }, { name: 'Color', values: '' }])
+  const generateVariants = () => {
+    const groups = optionGroups.map(g => ({ name: g.name.trim(), values: g.values.split(',').map(v => v.trim()).filter(Boolean) })).filter(g => g.name && g.values.length)
+    if (!groups.length) { toast.error('Add at least one option with values'); return }
+    let combos = [{}]
+    for (const g of groups) combos = combos.flatMap(c => g.values.map(v => ({ ...c, [g.name]: v })))
+    if (combos.length > 250) { toast.error('Too many combinations', `${combos.length} — the limit is 250`); return }
+    const existing = new Set(form.variants.map(v => v.name))
+    const base = (form.sku || slugify(form.name || 'SKU')).toUpperCase()
+    const fresh = combos.map((opts, i) => {
+      const name = Object.values(opts).join(' / ')
+      return { id: `new_${Date.now()}_${i}`, name, options: opts, sku: `${base}-${Object.values(opts).map(v => String(v).toUpperCase().replace(/[^A-Z0-9]+/g, '')).join('-')}`, price: null, inventoryQty: 0, isNew: true }
+    }).filter(v => !existing.has(v.name))
+    setForm(f => ({ ...f, variants: [...f.variants, ...fresh] }))
+    toast.success(`${fresh.length} variant${fresh.length === 1 ? '' : 's'} added`, fresh.length < combos.length ? `${combos.length - fresh.length} already existed` : undefined)
   }
 
   const updateVariant = (id, field, value) => {
@@ -235,7 +254,10 @@ export function ProductEditor({ product, categories }) {
               <Input value={form.shortDescription} onChange={(e) => set('shortDescription', e.target.value)} placeholder="One-line summary shown on cards" />
             </div>
             <div>
-              <Label>Description</Label>
+              <div className="flex items-center justify-between mb-1">
+                <Label>Description</Label>
+                <AiDescriptionButton productId={product?.id} name={form.name} onResult={(r) => setForm(f => ({ ...f, description: r.description, shortDescription: r.shortDescription || f.shortDescription, seoTitle: r.seoTitle || f.seoTitle, seoDescription: r.seoDescription || f.seoDescription }))} />
+              </div>
               <Textarea rows={8} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="<p>Full product description</p>" />
               <p className="text-xs text-muted-foreground mt-1">Supports HTML.</p>
             </div>
@@ -462,6 +484,21 @@ export function ProductEditor({ product, categories }) {
         {/* VARIANTS */}
         <TabsContent value="variants" className="mt-4">
           <Card className="p-5 space-y-4">
+            <div className="rounded-lg border border-border p-3 space-y-2">
+              <p className="text-sm font-medium">Generate variants from options</p>
+              {optionGroups.map((g, i) => (
+                <div key={i} className="grid grid-cols-[140px_1fr_auto] gap-2">
+                  <Input placeholder="Option (e.g. Size)" value={g.name} onChange={(e) => setOptionGroups(gs => gs.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} className="h-8" />
+                  <Input placeholder="Values, comma separated (S, M, L)" value={g.values} onChange={(e) => setOptionGroups(gs => gs.map((x, j) => j === i ? { ...x, values: e.target.value } : x))} className="h-8" />
+                  <button type="button" onClick={() => setOptionGroups(gs => gs.filter((_, j) => j !== i))} className="text-muted-foreground hover:text-destructive" aria-label="Remove option"><Trash2 className="h-4 w-4" /></button>
+                </div>
+              ))}
+              <div className="flex gap-2">
+                {optionGroups.length < 3 && <Button type="button" variant="outline" size="sm" onClick={() => setOptionGroups(gs => [...gs, { name: '', values: '' }])}><Plus className="h-3.5 w-3.5" /> Option</Button>}
+                <Button type="button" size="sm" onClick={generateVariants}>Generate combinations</Button>
+              </div>
+              <p className="text-xs text-muted-foreground">Creates one variant per combination with a suggested SKU. Existing variants are kept. SKUs must be unique across the store.</p>
+            </div>
             <div className="grid sm:grid-cols-[1fr_1fr_auto] gap-2">
               <Input placeholder="Option name (e.g., Size)" value={newVariantOpt.name} onChange={(e) => setNewVariantOpt({ ...newVariantOpt, name: e.target.value })} />
               <Input placeholder="Option value (e.g., M)" value={newVariantOpt.value} onChange={(e) => setNewVariantOpt({ ...newVariantOpt, value: e.target.value })} />
@@ -487,7 +524,7 @@ export function ProductEditor({ product, categories }) {
                   <tbody className="divide-y divide-border">
                     {form.variants.map(v => (
                       <tr key={v.id}>
-                        <td className="p-2">{v.name}</td>
+                        <td className="p-2"><Input value={v.name} onChange={(e) => updateVariant(v.id, 'name', e.target.value)} className="h-8 min-w-[120px]" /></td>
                         <td className="p-2"><Input value={v.sku || ''} onChange={(e) => updateVariant(v.id, 'sku', e.target.value)} className="h-8" /></td>
                         <td className="p-2"><Input type="number" step="0.01" value={v.price || ''} onChange={(e) => updateVariant(v.id, 'price', e.target.value)} className="h-8 w-24" placeholder="Default" /></td>
                         <td className="p-2"><Input type="number" value={v.inventoryQty} onChange={(e) => updateVariant(v.id, 'inventoryQty', e.target.value)} className="h-8 w-20" /></td>
@@ -505,7 +542,10 @@ export function ProductEditor({ product, categories }) {
         <TabsContent value="categories" className="mt-4">
           <Card className="p-5 space-y-4">
             <div>
-              <Label>Categories</Label>
+              <div className="flex items-center justify-between">
+                <Label>Categories</Label>
+                <AiCategoriesButton productId={product?.id} name={form.name} description={form.description} onResult={(r) => setForm(f => ({ ...f, categoryIds: Array.from(new Set([...f.categoryIds, ...r.categoryIds])), tags: Array.from(new Set([...f.tags, ...r.tags.map(t => t.toLowerCase())])) }))} />
+              </div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2 max-h-96 overflow-y-auto p-2 border border-border rounded-md">
                 {categories.map(c => (
                   <label key={c.id} className="flex items-center gap-2 cursor-pointer p-1.5 hover:bg-muted/40 rounded">
