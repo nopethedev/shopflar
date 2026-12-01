@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireSuperAdmin } from '@/lib/auth'
 import fs from 'node:fs'
@@ -39,6 +40,6 @@ export async function POST(req) {
 
     return NextResponse.json({ ok: true, filename: file.name, size: buf.length })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
@@ -18,7 +19,7 @@ export async function GET(req) {
     return NextResponse.json({ sections })
   } catch (e) {
     console.error('GET sections error:', e)
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -48,6 +49,6 @@ export async function POST(req) {
     return NextResponse.json({ section: withDraft(section) })
   } catch (e) {
     console.error('Create section error:', e)
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

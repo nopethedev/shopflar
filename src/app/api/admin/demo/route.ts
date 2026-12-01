@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { isDemoMode, getDemoStatus, resetDemo } from '@/lib/demo'
@@ -31,6 +32,7 @@ export async function POST(req) {
     await resetDemo('manual')
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e: any) {
+    if (e?.message === 'UNAUTHORIZED' || e?.message === 'FORBIDDEN') return legacyError(e)
     return NextResponse.json({ error: e.message || 'Demo reset failed.' }, { status: 500 })
   }
 }

@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
@@ -29,6 +30,7 @@ export async function POST(req) {
 
     return NextResponse.json(result)
   } catch (e) {
+    if (e?.message === 'UNAUTHORIZED' || e?.message === 'FORBIDDEN') return legacyError(e)
     return NextResponse.json({ error: e.message }, { status: 500 })
   }
 }

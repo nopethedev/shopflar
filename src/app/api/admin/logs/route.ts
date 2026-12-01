@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { db, like } from '@/lib/db'
@@ -64,7 +65,7 @@ export async function GET(req) {
     ])
     return NextResponse.json({ type, page, perPage: PER, total, rows })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -78,7 +79,7 @@ export async function POST(req) {
     if (!row) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     return NextResponse.json({ email: row })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -99,6 +100,6 @@ export async function DELETE(req) {
 
     return NextResponse.json({ ok: true, deleted: count })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

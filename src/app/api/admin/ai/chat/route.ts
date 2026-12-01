@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import {
@@ -110,6 +111,7 @@ export async function POST(req) {
       }
     })
   } catch (e: any) {
+    if (e?.message === 'UNAUTHORIZED' || e?.message === 'FORBIDDEN') return legacyError(e)
     return NextResponse.json({ error: e.message || 'The AI request failed.' }, { status: 400 })
   }
 }

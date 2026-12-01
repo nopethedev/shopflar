@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { listPrintifyProducts, importPrintifyProduct } from '@/lib/printify/sync'
@@ -11,7 +12,7 @@ export async function GET(req) {
     const products = await listPrintifyProducts(shopId)
     return NextResponse.json({ products })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -35,6 +36,6 @@ export async function POST(req) {
     }
     return NextResponse.json({ imported, total: list.data?.length || 0 })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

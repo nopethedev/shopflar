@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { db } from '@/lib/db'
@@ -16,7 +17,7 @@ export async function GET() {
       catalog: DISCORD_EVENTS
     })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -61,7 +62,7 @@ export async function POST(req) {
 
     return NextResponse.json({ ok: true, enabled, webhookUrl, events })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -81,7 +82,7 @@ export async function PUT() {
         entity: 'discord',
         metadata: { event: 'test', error: String(e.message).slice(0, 300) }
       })
-      return NextResponse.json({ error: e.message }, { status: 400 })
+      return legacyError(e)
     }
     await logEvent('discord.test', {
       actorId: admin.id, actorEmail: admin.email,
@@ -91,6 +92,6 @@ export async function PUT() {
     })
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

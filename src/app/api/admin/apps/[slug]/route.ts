@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { APP_BY_SLUG } from '@/lib/app-catalog'
@@ -20,6 +21,6 @@ export async function PATCH(req, { params }) {
       app: { slug, enabled: state.enabled, ready: isAppReady(def, state), config: publicConfig(def, state.config) }
     })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

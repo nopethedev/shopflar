@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
@@ -22,7 +23,7 @@ export async function GET(req, { params }) {
     if (!product) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     return NextResponse.json({ product })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 

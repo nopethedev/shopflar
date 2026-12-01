@@ -9,7 +9,7 @@ on your own server, with your own database, and no per-sale fees.
 [![CI](https://github.com/nopethedev/shopflar/actions/workflows/ci.yml/badge.svg)](https://github.com/nopethedev/shopflar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Quick start](#-quick-start) · [Features](#-features) · [Theme editor](#-theme-editor) · [App Library](#-app-library) · [Claude / MCP](#-build-with-claude-mcp) · [Docs](#-documentation)
+[Quick start](#-quick-start) · [Features](#-features) · [Shopflar Flow](#-shopflar-flow) · [Developers](#-developer-platform) · [Theme editor](#-theme-editor) · [App Library](#-app-library) · [Claude / MCP](#-build-with-claude-mcp) · [Docs](#-documentation)
 
 </div>
 
@@ -62,15 +62,47 @@ Requires Node 20+ (22 recommended) or Bun. Switch to PostgreSQL any time with `n
 checkout, discount codes, reviews, SEO (sitemap, robots, Open Graph), cookie consent, legal pages, maintenance &
 pre-launch modes, 24 ready-made themes.
 
-**Admin** — dashboard & reports, products (variants, images, digital downloads, code pools, mystery boxes), orders
-(edit, refund, tracking, mark paid), customers, categories, discounts, shipping & tax rules, newsletter campaigns with a
-visual email editor, custom pages, users & roles, activity log, Discord notifications, one-click updater.
+**Admin** — analytics with period comparison and AI insights, products (variants with an options-matrix generator,
+SKU checks, images, digital downloads, code pools, mystery boxes), **bulk editing**, **inventory** with stock history and
+low-stock alerts, orders (edit, **partial refunds with restock**, **partial fulfillment** with tracking, tags, team
+notes timeline, mark paid), **customer profiles** (lifetime value, tags, notes, loyalty ledger), categories, **scoped
+discounts** (products / categories / one customer), shipping & tax rules, custom pages, users & roles, activity log,
+alerts inbox, one-click updater.
+
+**Marketing** — email campaigns with a visual editor, **segment targeting**, scheduling and AI drafting; **customer
+segments** (spend, orders, recency, tags, country, points…); **abandoned-checkout recovery** with cart-restoring links;
+**discount campaigns** (one unique code per customer); **loyalty points** with self-service redemption; **referral
+program**; **product recommendations** from real co-purchase data.
 
 **Selling** — Stripe cards & wallets · PayPal (REST or email-only) · **Bitcoin, ETH, USDC and more** · cash on delivery ·
 Printify, Printful and CJ fulfillment with tracking sync · region-based shipping and tax.
 
 **Self-hosting** — Docker image with PostgreSQL or SQLite, GitHub Actions CI/CD, resettable demo mode, `.env`-driven config,
 secrets stored server-side only.
+
+## ⚡ Shopflar Flow
+
+Visual automations at **Growth → Shopflar Flow** — a real engine, not a mock-up: trigger → conditions (nested Yes/No
+branches) → actions, with durable waits, step-by-step run logs, test runs against your real data, and an AI builder.
+
+- **Triggers:** order created / paid / fulfilled / cancelled / refunded, checkout abandoned, customer created,
+  inventory low / out of stock, product created / updated, review submitted, newsletter sign-up
+- **Actions:** email (customer, owner, any address), owner alert, Discord, add/remove customer tag, loyalty points,
+  unique discount code, order tag / note, product status, HTTP request — plus plugin actions (Slack, Twilio SMS)
+- **Templates:** new order → notify · abandoned checkout → reminder with code · low stock → notify ·
+  spend ≥ 500 → VIP tag · shipped → review request · low rating → alert · sold out → hide
+
+Runs in a durable, database-backed job queue (retries with backoff, survives restarts). See [docs/FLOW.md](docs/FLOW.md).
+
+## 🧑‍💻 Developer platform
+
+- **REST API v1** (`/api/v1`) for products, orders, refunds, fulfillments, customers, inventory, discounts and webhooks —
+  scoped API keys, pagination, consistent errors, **OpenAPI spec** at `/api/v1/openapi`. [docs/API.md](docs/API.md)
+- **Signed webhooks** for every store event with retries and a delivery log. [docs/WEBHOOKS.md](docs/WEBHOOKS.md)
+- **Plugins** — TypeScript modules with settings, event handlers and Flow actions. [docs/PLUGINS.md](docs/PLUGINS.md)
+- **Theme packages** — export / validate / import themes as JSON (tokens, custom CSS, sections, templates). [docs/THEMES.md](docs/THEMES.md)
+- **CSV import/export & migration** — Shopify product/customer CSVs and WooCommerce exports, with dry runs. [docs/DATA.md](docs/DATA.md)
+- **Background jobs** — in-process worker, or `POST /api/cron` with `CRON_SECRET` for serverless / web-only replicas.
 
 ## 🎨 Theme editor
 
@@ -85,6 +117,8 @@ A Shopify-style editor at **Admin → Theme editor**, working on the **real stor
   goes live until you publish, and *Discard* restores the live version
 - **Edit any custom page**, insert sections exactly where you want, start from one of six templates, link pickers for
   your pages / categories / products, and an HTML toolbar for text blocks
+- **Reusable components & page templates**: save any configured section to a library and any page as a template
+- **Theme settings**: typography fine-tuning and store-wide custom CSS; export the whole theme as a package
 
 ## 🧩 App Library
 
@@ -132,7 +166,12 @@ src/
     ├── section-catalog.ts   every theme-editor block (shared by editor, renderer, MCP)
     ├── page-sections.ts     draft / publish model for page sections
     ├── app-catalog.ts       App Library definitions
-    └── services/orders.ts   server-authoritative order creation
+    ├── flow/                Shopflar Flow: definition format, engine, templates
+    ├── jobs/                durable job queue + background worker
+    ├── events.ts            event bus → Flow, webhooks, plugins
+    ├── plugins/ (+ src/plugins)  plugin API and bundled plugins
+    └── services/            orders, order-ops (refunds/fulfillment), catalog, inventory, customers,
+                             carts, campaigns, analytics, recommendations, import-export
 prisma/schema.prisma         SQLite or PostgreSQL (switched automatically in Docker)
 ```
 
@@ -150,8 +189,24 @@ and URLs from admins and the MCP server sanitised; secret fields are masked and 
 | [docs/GUIDE.md](docs/GUIDE.md) | Full manual — Stripe, PayPal, Printify, Supabase, email verification, newsletters, updater, AI assistant… |
 | [docs/DOCKER.md](docs/DOCKER.md) | Docker, PostgreSQL, backups, GitHub Actions |
 | [docs/MCP.md](docs/MCP.md) | Connect Claude and the full tool list |
+| [docs/FLOW.md](docs/FLOW.md) | Shopflar Flow: triggers, actions, conditions, waits, templates |
+| [docs/API.md](docs/API.md) | REST API v1 reference and examples |
+| [docs/WEBHOOKS.md](docs/WEBHOOKS.md) | Webhook events, signatures, retries |
+| [docs/PLUGINS.md](docs/PLUGINS.md) | Writing plugins |
+| [docs/THEMES.md](docs/THEMES.md) | Storefront builder, theme packages, custom sections |
+| [docs/DATA.md](docs/DATA.md) | CSV import/export, Shopify & WooCommerce migration |
 | [DEPLOY.md](DEPLOY.md) | Production deployment notes |
 | [QUICKSTART.md](QUICKSTART.md) | Local development in five minutes |
+
+## 🧪 Tests
+
+End-to-end workflow tests run against a live instance (CI runs the platform suite on every push):
+
+```bash
+ALLOW_PRIVATE_WEBHOOKS=true CRON_SECRET=change-me-16-chars-min bun run dev     # terminal 1
+BASE=http://localhost:3000 CRON_SECRET=change-me-16-chars-min node scripts/e2e-platform.mjs   # 90 checks
+BASE=http://localhost:3000 node scripts/e2e-storefront.cjs                     # browser journey (Playwright)
+```
 
 ## 🤝 Contributing
 

@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
@@ -18,7 +19,7 @@ export async function PATCH(req, { params }) {
     })
     return NextResponse.json({ crate: updated })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -29,6 +30,6 @@ export async function DELETE(_req, { params }) {
     await db.mysteryCrate.delete({ where: { id: params.id } })
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

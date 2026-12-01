@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { createApiKey, listApiKeys } from '@/lib/mcp/keys'
@@ -8,7 +9,7 @@ export async function GET() {
     await requireAdmin()
     return NextResponse.json({ keys: await listApiKeys() })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -22,6 +23,6 @@ export async function POST(req) {
     await logEvent('settings.updated', { actorId: admin.id, actorEmail: admin.email, entity: 'api_key', entityId: id, metadata: { created: true, scope }, notify: false })
     return NextResponse.json({ key, id })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

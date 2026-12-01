@@ -58,7 +58,6 @@ export default function CheckoutPage() {
   const shippingCost = quote ? quote.shippingTotal : (selectedShip ? (selectedShip.freeShippingThreshold && subtotal >= selectedShip.freeShippingThreshold ? 0 : selectedShip.price) : 0)
   const total = quote ? quote.total : subtotal + shippingCost
   const [codeInput, setCodeInput] = useState(savedCode || '')
-  useEffect(() => { set('discountCode', savedCode || '') }, [savedCode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once the shopper types a valid email, save the cart with it so an
   // abandoned checkout can be recovered (Marketing → Abandoned checkouts).

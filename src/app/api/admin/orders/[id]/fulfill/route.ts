@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { manuallyFulfillOrder } from '@/lib/fulfillment'
@@ -17,6 +18,6 @@ export async function POST(req, { params }) {
     const result = await manuallyFulfillOrder(id, provider)
     return NextResponse.json({ ok: true, result })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

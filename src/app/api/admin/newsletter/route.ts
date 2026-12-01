@@ -1,12 +1,17 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
 import { logEvent } from '@/lib/logs'
 
 export async function GET() {
-  await requireAdmin()
-  const subscribers = await db.newsletterSubscriber.findMany({ orderBy: { createdAt: 'desc' } })
-  return NextResponse.json({ subscribers })
+  try {
+    await requireAdmin()
+    const subscribers = await db.newsletterSubscriber.findMany({ orderBy: { createdAt: 'desc' } })
+    return NextResponse.json({ subscribers })
+  } catch (e) {
+    return legacyError(e)
+  }
 }
 
 // POST — manually add subscribers (from the admin form or CSV import)
@@ -43,7 +48,7 @@ export async function POST(req) {
 
     return NextResponse.json({ ok: true, added, skipped })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -54,6 +59,6 @@ export async function DELETE(req) {
     await db.newsletterSubscriber.delete({ where: { id } })
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

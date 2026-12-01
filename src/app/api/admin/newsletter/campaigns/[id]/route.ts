@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
@@ -27,7 +28,7 @@ export async function GET(req, { params }) {
       recipientsSample
     })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -48,7 +49,7 @@ export async function PATCH(req, { params }) {
     const campaign = await db.newsletterCampaign.update({ where: { id }, data })
     return NextResponse.json({ campaign })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -60,6 +61,6 @@ export async function DELETE(req, { params }) {
     await db.newsletterCampaign.delete({ where: { id } })
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

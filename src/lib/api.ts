@@ -87,3 +87,9 @@ export function parseJsonArray<T = string>(raw: string | null | undefined): T[] 
   if (!raw) return []
   try { const v = JSON.parse(raw); return Array.isArray(v) ? v : [] } catch { return [] }
 }
+
+/** For older handlers: auth errors → 401/403, Prisma not-found → 404, everything else → 400 (previous behaviour). */
+export function legacyError(e: any) {
+  if (e?.message === 'UNAUTHORIZED' || e?.message === 'FORBIDDEN' || e?.code === 'P2025' || e instanceof HttpError || e instanceof ZodError) return errorResponse(e)
+  return NextResponse.json({ error: e?.message || 'Request failed' }, { status: 400 })
+}

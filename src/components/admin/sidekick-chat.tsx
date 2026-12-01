@@ -462,7 +462,7 @@ export function SidekickChat({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> AI provider settings</DialogTitle>
             <DialogDescription>
-              Bring your own key. Works with OpenAI, Groq, OpenRouter, Together, Ollama and any OpenAI-compatible chat completions API.
+              Bring your own key. Works with Anthropic (Claude, native API), OpenAI, Groq, OpenRouter, Together, Ollama and any OpenAI-compatible chat completions API.
             </DialogDescription>
           </DialogHeader>
 
@@ -492,7 +492,7 @@ export function SidekickChat({
                 className="sf-input"
               />
               <p className="text-[11px] text-[#8a8a8a] mt-1">
-                https://api.openai.com/v1 · https://api.groq.com/openai/v1 · https://openrouter.ai/api/v1 · http://localhost:11434/v1
+                https://api.anthropic.com/v1 (model e.g. claude-sonnet-5-5) · https://api.openai.com/v1 · https://api.groq.com/openai/v1 · https://openrouter.ai/api/v1 · http://localhost:11434/v1
               </p>
             </div>
             <div>

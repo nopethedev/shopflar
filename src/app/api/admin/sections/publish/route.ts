@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { applySectionAction } from '@/lib/page-sections'
@@ -22,6 +23,7 @@ export async function POST(req) {
     return NextResponse.json({ ok: true, action: action === 'publish' ? 'published' : 'discarded', count })
   } catch (e) {
     console.error('Publish/discard error:', e)
+    if (e?.message === 'UNAUTHORIZED' || e?.message === 'FORBIDDEN') return legacyError(e)
     return NextResponse.json({ error: e.message }, { status: 500 })
   }
 }

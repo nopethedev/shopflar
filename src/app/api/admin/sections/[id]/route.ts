@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAdmin } from '@/lib/auth'
@@ -43,7 +44,7 @@ export async function PATCH(req, { params }) {
     return NextResponse.json({ section: withDraft(updated) })
   } catch (e) {
     console.error('PATCH section error:', e)
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -59,6 +60,6 @@ export async function DELETE(_req, { params }) {
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error('Delete section error:', e)
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

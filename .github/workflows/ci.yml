@@ -30,6 +30,17 @@ jobs:
       - name: Next.js build
         run: bun run build
 
+      - name: End-to-end platform workflows
+        env:
+          ALLOW_PRIVATE_WEBHOOKS: "true"
+          CRON_SECRET: ci-cron-secret-0123456789
+          APP_URL: http://localhost:3000
+        run: |
+          node scripts/seed.js
+          (bun run start > /tmp/app.log 2>&1 &)
+          for i in $(seq 1 60); do curl -fs http://localhost:3000/api/products > /dev/null && break; sleep 2; done
+          BASE=http://localhost:3000 node scripts/e2e-platform.mjs || (tail -100 /tmp/app.log; exit 1)
+
       - name: Prisma schema is valid on PostgreSQL
         run: |
           sed 's/provider = "sqlite"/provider = "postgresql"/' prisma/schema.prisma > /tmp/schema.pg.prisma

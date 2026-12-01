@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSuperAdmin } from '@/lib/auth'
@@ -24,6 +25,6 @@ export async function POST(req) {
     })
     return NextResponse.json({ user: { id: user.id, email: user.email, role: user.role } })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

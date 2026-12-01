@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 // Endpoint: /api/admin/payments/credentials
 // GET  - returns credential values (secrets are masked)
 // PATCH - saves credential values (server-side only)
@@ -43,7 +44,7 @@ export async function GET() {
     }
     return NextResponse.json({ credentials })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
 
@@ -66,6 +67,6 @@ export async function PATCH(req) {
 
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

@@ -1,3 +1,4 @@
+import { legacyError } from '@/lib/api'
 import { db } from '@/lib/db'
 import { logEvent } from '@/lib/logs'
 import { NextResponse } from 'next/server'
@@ -26,6 +27,6 @@ export async function POST(req) {
 
     return NextResponse.json({ ok: true, email: sub.email })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }

@@ -1,11 +1,16 @@
+import { legacyError } from '@/lib/api'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth'
 import { setPaymentSetting, getPaymentSettings } from '@/lib/payments'
 
 export async function GET() {
-  await requireAdmin()
-  const settings = await getPaymentSettings()
-  return NextResponse.json({ settings })
+  try {
+    await requireAdmin()
+    const settings = await getPaymentSettings()
+    return NextResponse.json({ settings })
+  } catch (e) {
+    return legacyError(e)
+  }
 }
 
 export async function PATCH(req) {
@@ -15,6 +20,6 @@ export async function PATCH(req) {
     await setPaymentSetting(key, value)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 400 })
+    return legacyError(e)
   }
 }
