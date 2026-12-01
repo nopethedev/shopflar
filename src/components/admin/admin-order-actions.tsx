@@ -25,7 +25,7 @@ export function AdminOrderActions({ order }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, trackingNumber, trackingCarrier, internalNotes })
       })
-      if (!r.ok) throw new Error('Failed to update')
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Failed to update')
       toast.success('Order updated')
       router.refresh()
     } catch (e) {

@@ -1,6 +1,8 @@
 import { db } from '@/lib/db'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
+import { CustomerCrm } from '@/components/admin/customer-crm'
+import { getStoreSettings } from '@/lib/settings'
 import { ArrowLeft, Mail, MapPin, ShoppingBag, CheckCircle2, Clock, Tag } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
@@ -19,12 +21,14 @@ const STATUS_BADGE: Record<string, string> = {
 
 export default async function AdminCustomerDetailPage({ params }) {
   const { id } = await params
-  const user = await db.user.findUnique({
-    where: { id },
+  const user = await db.user.findFirst({
+    where: { id, role: 'CUSTOMER' },
     include: {
       profile: true,
       orders: { orderBy: { createdAt: 'desc' }, include: { items: true } },
-      addresses: true
+      addresses: true,
+      customerTags: true,
+      loyaltyLedger: { orderBy: { createdAt: 'desc' }, take: 50 }
     }
   })
 
@@ -32,7 +36,11 @@ export default async function AdminCustomerDetailPage({ params }) {
 
   const optedIn = await db.newsletterSubscriber.findUnique({ where: { email: user.email } })
   const validOrders = user.orders.filter(o => !['CANCELLED', 'FAILED'].includes(o.status))
-  const totalSpent = validOrders.reduce((s, o) => s + o.total, 0)
+  // Lifetime value = captured payments net of refunds (kept current by the customer service)
+  const totalSpent = user.totalSpent
+  const paidOrders = user.orderCount
+  const currency = ((await getStoreSettings()).currency || 'USD').toUpperCase()
+  const fmt = (n: number) => { try { return new Intl.NumberFormat('en', { style: 'currency', currency }).format(n) } catch { return n.toFixed(2) } }
   const lastOrder = user.orders[0]
   const daysSinceLast = lastOrder ? Math.floor((Date.now() - new Date(lastOrder.createdAt).getTime()) / 86400000) : null
   const isNew = new Date(user.createdAt).getTime() > Date.now() - 30 * 86400000
@@ -89,11 +97,11 @@ export default async function AdminCustomerDetailPage({ params }) {
             </div>
             <div className="sf-card p-4">
               <p className="text-[12px] text-[#616161]">Amount spent</p>
-              <p className="text-[22px] font-semibold mt-0.5">${totalSpent.toFixed(2)}</p>
+              <p className="text-[22px] font-semibold mt-0.5">{fmt(totalSpent)}</p>
             </div>
             <div className="sf-card p-4">
               <p className="text-[12px] text-[#616161]">Average order</p>
-              <p className="text-[22px] font-semibold mt-0.5">${(validOrders.length ? totalSpent / validOrders.length : 0).toFixed(2)}</p>
+              <p className="text-[22px] font-semibold mt-0.5">{fmt(paidOrders ? totalSpent / paidOrders : 0)}</p>
             </div>
           </div>
 
@@ -130,7 +138,7 @@ export default async function AdminCustomerDetailPage({ params }) {
                         <td className="text-[#616161]">{new Date(o.createdAt).toLocaleDateString()}</td>
                         <td><span className={`sf-badge ${STATUS_BADGE[o.status] || 'sf-badge-neutral'}`}>{o.status.replace('_', ' ').toLowerCase()}</span></td>
                         <td className="text-right">{o.items.length}</td>
-                        <td className="text-right font-medium">${o.total.toFixed(2)}</td>
+                        <td className="text-right font-medium">{fmt(o.total)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -149,7 +157,7 @@ export default async function AdminCustomerDetailPage({ params }) {
                   </span>
                   <div>
                     <p className="text-[12px] text-[#303030]">
-                      Placed order <Link href={`/admin/orders/${o.id}`} className="font-medium text-[#005bd3] hover:underline">{o.orderNumber}</Link> for ${o.total.toFixed(2)}
+                      Placed order <Link href={`/admin/orders/${o.id}`} className="font-medium text-[#005bd3] hover:underline">{o.orderNumber}</Link> for {fmt(o.total)}
                     </p>
                     <p className="text-[11px] text-[#8a8a8a]">{new Date(o.createdAt).toLocaleString()}</p>
                   </div>
@@ -183,13 +191,19 @@ export default async function AdminCustomerDetailPage({ params }) {
               </p>
             </div>
             <div className="sf-divider my-3" />
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[#8a8a8a] mb-2 flex items-center gap-1.5"><Tag className="h-3 w-3" /> Tags</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[#8a8a8a] mb-2 flex items-center gap-1.5"><Tag className="h-3 w-3" /> Auto segments</h3>
             <div className="flex flex-wrap gap-1.5">
               {tags.length ? tags.map(t => (
                 <span key={t} className="sf-badge sf-badge-neutral">{t}</span>
               )) : <span className="text-[12px] text-[#8a8a8a]">No tags yet</span>}
             </div>
           </div>
+
+          <CustomerCrm customer={{
+            id: user.id, tags: user.customerTags.map(t => t.tag), adminNotes: user.adminNotes, loyaltyPoints: user.loyaltyPoints,
+            referralCode: user.referralCode, hasAccount: !!user.passwordHash,
+            ledger: user.loyaltyLedger.map(l => ({ id: l.id, points: l.points, reason: l.reason, note: l.note, createdAt: l.createdAt.toISOString() }))
+          }} />
 
           <div className="sf-card p-4">
             <h2 className="sf-section-title mb-3 flex items-center gap-2"><MapPin className="h-3.5 w-3.5" /> Default address</h2>

@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { adminRoute, parseBody } from '@/lib/api'
-import { segmentSchema, segmentMembers } from '@/lib/segments'
+import { segmentSchema } from '@/lib/segments'
+import { segmentMembers } from '@/lib/services/segments'
 
 export const GET = adminRoute(async () => {
   const segments = await db.customerSegment.findMany({ orderBy: { createdAt: 'desc' } })

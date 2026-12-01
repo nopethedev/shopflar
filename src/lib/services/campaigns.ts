@@ -20,7 +20,7 @@ export async function campaignAudience(campaign: { audience: string; segmentId: 
   if (campaign.audience !== 'segment' || !campaign.segmentId) return subs.map(s => s.email)
   const seg = await db.customerSegment.findUnique({ where: { id: campaign.segmentId } })
   if (!seg) throw new HttpError(422, 'The selected segment no longer exists')
-  const { segmentWhere } = await import('@/lib/segments')
+  const { segmentWhere } = await import('@/lib/services/segments')
   const where = await segmentWhere(seg.match as any, JSON.parse(seg.rules))
   const members = await db.user.findMany({ where, select: { email: true } })
   // Marketing consent: only people who are subscribed

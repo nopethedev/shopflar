@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { adminRoute, parseBody, notFound, intParam } from '@/lib/api'
-import { segmentSchema, segmentMembers } from '@/lib/segments'
+import { segmentSchema } from '@/lib/segments'
+import { segmentMembers } from '@/lib/services/segments'
 
 export const GET = adminRoute(async (req, { params }) => {
   const s = await db.customerSegment.findUnique({ where: { id: params.id } })

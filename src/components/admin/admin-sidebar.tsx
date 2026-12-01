@@ -6,7 +6,8 @@ import {
   Home, ShoppingBag, Package, Tags, Users, Star, Percent, Mail, Truck, Receipt,
   CreditCard, Plug, Palette, Settings, UserCog, ChevronDown, FileText, Puzzle,
   BarChart3, Layout, Wrench, RefreshCw, Bell, ScrollText, Sparkles, Search,
-  Store, Megaphone, LineChart, Boxes, Layers, Wand2, Paintbrush, ShieldCheck
+  Store, Megaphone, LineChart, Boxes, Layers, Wand2, Paintbrush, ShieldCheck,
+  Workflow, Warehouse, Code2, Gift, UsersRound, FileSpreadsheet
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -21,12 +22,18 @@ const NAV: NavGroup[] = [
   {
     id: 'products', label: 'Products', icon: Package, items: [
       { label: 'Products', href: '/admin/products', icon: Package },
+      { label: 'Inventory', href: '/admin/inventory', icon: Warehouse },
       { label: 'Categories', href: '/admin/categories', icon: Tags },
       { label: 'Reviews', href: '/admin/reviews', icon: Star },
       { label: 'Fulfillment', href: '/admin/fulfillment', icon: Truck }
     ]
   },
-  { id: 'customers', items: [{ label: 'Customers', href: '/admin/customers', icon: Users }] },
+  {
+    id: 'customers', label: 'Customers', icon: Users, items: [
+      { label: 'Customers', href: '/admin/customers', icon: Users },
+      { label: 'Segments', href: '/admin/segments', icon: UsersRound }
+    ]
+  },
   {
     id: 'content', label: 'Content', icon: FileText, items: [
       { label: 'Pages', href: '/admin/pages', icon: FileText },
@@ -37,14 +44,17 @@ const NAV: NavGroup[] = [
   },
   {
     id: 'growth', label: 'Growth', icon: LineChart, items: [
+      { label: 'Marketing', href: '/admin/marketing', icon: Gift },
       { label: 'Discounts', href: '/admin/discounts', icon: Percent },
       { label: 'Campaigns', href: '/admin/newsletter', icon: Megaphone },
+      { label: 'Shopflar Flow', href: '/admin/flow', icon: Workflow },
       { label: 'Notifications', href: '/admin/notifications', icon: Bell }
     ]
   },
   {
     id: 'analytics', label: 'Analytics', icon: BarChart3, items: [
-      { label: 'Reports', href: '/admin/logs', icon: BarChart3 },
+      { label: 'Analytics', href: '/admin/analytics', icon: BarChart3 },
+      { label: 'Reports', href: '/admin/logs', icon: ScrollText },
       { label: 'Activity log', href: '/admin/logs?tab=activity', icon: ScrollText },
       { label: 'Tracking & pixels', href: '/admin/tracking', icon: LineChart }
     ]
@@ -52,7 +62,9 @@ const NAV: NavGroup[] = [
   {
     id: 'apps', label: 'Apps', icon: Boxes, items: [
       { label: 'Printify', href: '/admin/printify', icon: Plug },
-      { label: 'App Library', href: '/admin/apps', icon: Puzzle }
+      { label: 'App Library', href: '/admin/apps', icon: Puzzle },
+      { label: 'Developers', href: '/admin/developers', icon: Code2 },
+      { label: 'Import & export', href: '/admin/data', icon: FileSpreadsheet }
     ]
   },
   {
@@ -79,7 +91,7 @@ const parentForPath = (pathname: string) =>
 export function AdminSidebar({ user, storeName }) {
   const pathname = usePathname()
   const autoOpen = parentForPath(pathname)
-  const [open, setOpen] = useState<string[]>(Array.from(new Set(['products', 'content', 'growth', ...autoOpen])))
+  const [open, setOpen] = useState<string[]>(Array.from(new Set(['products', 'customers', 'content', 'growth', ...autoOpen])))
   const [query, setQuery] = useState('')
 
   const filtered = useMemo(() => {

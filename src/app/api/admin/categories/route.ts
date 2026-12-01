@@ -27,3 +27,13 @@ export async function POST(req) {
     return NextResponse.json({ error: e.message }, { status: 400 })
   }
 }
+
+export async function GET() {
+  try {
+    await requireAdmin()
+    const categories = await db.category.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true, slug: true, parentId: true } })
+    return NextResponse.json({ categories })
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: e.message === 'UNAUTHORIZED' ? 401 : e.message === 'FORBIDDEN' ? 403 : 500 })
+  }
+}

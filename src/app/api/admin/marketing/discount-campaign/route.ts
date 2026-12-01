@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { adminRoute, parseBody, HttpError, notFound } from '@/lib/api'
-import { segmentWhere } from '@/lib/segments'
+import { segmentWhere } from '@/lib/services/segments'
 import { uniqueCode } from '@/lib/services/customers'
 import { renderSimpleEmail, money } from '@/lib/email-templates'
 import { enqueue } from '@/lib/jobs/queue'

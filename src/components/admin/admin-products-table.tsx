@@ -15,6 +15,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow
 } from '@/components/ui/table'
 import { toast } from '@/lib/toast'
+import { ProductBulkBar } from './product-bulk-bar'
 import { useState as useReactState } from 'react'
 
 export function AdminProductsTable({ products, total, page, limit, search: initialSearch }) {
@@ -43,11 +44,12 @@ export function AdminProductsTable({ products, total, page, limit, search: initi
       if (!confirm(`Delete "${product.name}"? This cannot be undone.`)) return
       setDeleting(product.id)
       const r = await fetch(`/api/admin/products/${product.id}`, { method: 'DELETE' })
+      const d = await r.json().catch(() => ({}))
       if (r.ok) {
-        toast.success('Product deleted')
+        toast.success(d.archived ? 'Product archived (it appears on past orders)' : 'Product deleted')
         router.refresh()
       } else {
-        toast.error('Delete failed')
+        toast.error('Delete failed', d.error)
       }
       setDeleting(null)
     } else if (action === 'duplicate') {
@@ -87,34 +89,7 @@ export function AdminProductsTable({ products, total, page, limit, search: initi
         <Button type="submit" variant="outline">Search</Button>
       </form>
 
-      {selected.length > 0 && (
-        <div className="flex items-center justify-between px-3 py-2 bg-muted/40 rounded-md">
-          <span className="text-sm font-medium">{selected.length} selected</span>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={async () => {
-              for (const id of selected) {
-                await fetch(`/api/admin/products/${id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ status: 'DRAFT' })
-                })
-              }
-              setSelected([])
-              toast.success('Updated')
-              router.refresh()
-            }}>Unpublish</Button>
-            <Button size="sm" variant="outline" onClick={async () => {
-              if (!confirm(`Delete ${selected.length} products?`)) return
-              for (const id of selected) {
-                await fetch(`/api/admin/products/${id}`, { method: 'DELETE' })
-              }
-              setSelected([])
-              toast.success('Deleted')
-              router.refresh()
-            }}>Delete</Button>
-          </div>
-        </div>
-      )}
+      {selected.length > 0 && <ProductBulkBar ids={selected} onDone={() => setSelected([])} />}
 
       <div className="rounded-xl border border-border bg-background overflow-hidden">
         <Table>

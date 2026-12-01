@@ -13,6 +13,7 @@ import {
   DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu'
 import { flatNav } from './admin-sidebar'
+import { AdminInbox } from './admin-inbox'
 import { cn } from '@/lib/utils'
 
 // Friendly names for breadcrumbs. Falls back to a title-cased path segment.
@@ -25,7 +26,8 @@ const LABELS: Record<string, string> = {
   apps: 'App Library', plugins: 'App Library', mcp: 'MCP server', 'mystery-crate': 'Mystery Crate', settings: 'Store settings', users: 'Users & admins',
   business: 'Business details', legal: 'Legal pages', email: 'Email & SMTP',
   tracking: 'Tracking & pixels', notifications: 'Notifications', logs: 'Reports',
-  'store-mode': 'Store mode', updater: 'Updates', ai: 'AI Assistant', demo: 'Demo', new: 'New'
+  'store-mode': 'Store mode', updater: 'Updates', ai: 'AI Assistant', demo: 'Demo', new: 'New',
+  flow: 'Shopflar Flow', analytics: 'Analytics', inventory: 'Inventory', segments: 'Segments', marketing: 'Marketing', developers: 'Developers', data: 'Import & export'
 }
 
 function useBreadcrumbs() {
@@ -164,9 +166,7 @@ export function AdminHeader({ user, storeName, demo = false }) {
             <ExternalLink className="h-3.5 w-3.5" /> View store
           </Link>
 
-          <Link href="/admin/notifications" className="p-2 rounded-lg hover:bg-[#f1f1f1] text-[#616161]" aria-label="Notifications">
-            <Bell className="h-4 w-4" />
-          </Link>
+          <AdminInbox />
           <Link href="/admin/updater" className="hidden sm:block p-2 rounded-lg hover:bg-[#f1f1f1] text-[#616161]" aria-label="Help">
             <CircleHelp className="h-4 w-4" />
           </Link>

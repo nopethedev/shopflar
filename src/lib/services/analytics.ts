@@ -63,7 +63,7 @@ export async function getAnalytics(r: Range) {
   const ids = cur.orders.map(o => o.id)
 
   // Daily series
-  const days = Math.min(400, Math.max(1, Math.ceil(span / DAY)))
+  const days = Math.min(400, Math.max(1, Math.ceil(span / DAY) + 1))
   const series: { date: string; netSales: number; orders: number }[] = []
   const idx = new Map<string, number>()
   for (let i = 0; i < days; i++) {

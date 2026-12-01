@@ -4,6 +4,8 @@ import Link from 'next/link'
 import { resolveCarrierUrl } from '@/lib/tracking'
 import { AdminOrderActions } from '@/components/admin/admin-order-actions'
 import { OrderEditor } from '@/components/admin/order-editor'
+import { OrderOperations } from '@/components/admin/order-operations'
+import { parseJsonArray } from '@/lib/api'
 import { ArrowLeft, ExternalLink, Mail, MapPin, User } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -33,7 +35,10 @@ export default async function AdminOrderDetailPage({ params }) {
       items: true,
       payments: true,
       user: { include: { profile: true } },
-      discountUsage: { include: { discount: true } }
+      discountUsage: { include: { discount: true } },
+      refunds: { orderBy: { createdAt: 'desc' } },
+      shipments: { orderBy: { createdAt: 'desc' } },
+      events: { orderBy: { createdAt: 'desc' }, take: 100 }
     }
   })
 
@@ -103,7 +108,7 @@ export default async function AdminOrderDetailPage({ params }) {
               <h1 className="text-[22px] font-semibold tracking-tight text-[#1a1a1a]">{order.orderNumber}</h1>
               <span className={cn('sf-badge', payment.cls)}>{payment.label}</span>
               <span className={cn('sf-badge', fulfilled ? 'sf-badge-success' : 'sf-badge-neutral')}>
-                {fulfilled ? 'Fulfilled' : 'Unfulfilled'}
+                {fulfilled ? 'Fulfilled' : order.fulfillmentStatus === 'PARTIALLY_FULFILLED' ? 'Partially fulfilled' : 'Unfulfilled'}
               </span>
             </div>
             <p className="text-[13px] text-[#616161] mt-0.5">
@@ -113,7 +118,7 @@ export default async function AdminOrderDetailPage({ params }) {
             </p>
           </div>
         </div>
-        {!['CANCELLED', 'REFUNDED'].includes(order.status) && (
+        {!['CANCELLED', 'REFUNDED'].includes(order.status) && !order.refunds.length && !order.items.some(i => i.fulfilledQty > 0) && (
           <OrderEditor
             products={products}
             order={{
@@ -201,6 +206,16 @@ export default async function AdminOrderDetailPage({ params }) {
               </p>
             </div>
           </div>
+
+          <OrderOperations order={{
+            id: order.id, status: order.status, paymentStatus: order.paymentStatus, currency: order.currency, total: order.total,
+            refundedTotal: order.refundedTotal, subtotal: order.subtotal, discountTotal: order.discountTotal, taxTotal: order.taxTotal,
+            shippingTotal: order.shippingTotal, paymentProvider: order.paymentProvider, tags: parseJsonArray<string>(order.tags),
+            items: order.items.map(i => ({ id: i.id, name: i.name, variantName: i.variantName, price: i.price, quantity: i.quantity, fulfilledQty: i.fulfilledQty, refundedQty: i.refundedQty, imageUrl: i.imageUrl })),
+            shipments: order.shipments.map(s => ({ ...s, createdAt: s.createdAt.toISOString(), deliveredAt: s.deliveredAt?.toISOString() || null })) as any,
+            refunds: order.refunds.map(r => ({ ...r, createdAt: r.createdAt.toISOString() })) as any,
+            events: order.events.map(e => ({ id: e.id, type: e.type, message: e.message, actorEmail: e.actorEmail, createdAt: e.createdAt.toISOString() }))
+          }} />
 
           {order.payments.length > 0 && (
             <div className="sf-card overflow-hidden">

@@ -24,7 +24,8 @@ export default async function AdminCustomersPage({ searchParams }) {
       include: {
         profile: true,
         addresses: true,
-        orders: { select: { id: true, total: true, createdAt: true, status: true } }
+        orders: { select: { id: true, total: true, createdAt: true, status: true } },
+        customerTags: { select: { tag: true } }
       }
     }),
     db.newsletterSubscriber.findMany({ select: { email: true, isActive: true } }),
@@ -37,7 +38,7 @@ export default async function AdminCustomersPage({ searchParams }) {
 
   const customers = users.map(u => {
     const validOrders = u.orders.filter(o => !['CANCELLED', 'FAILED'].includes(o.status))
-    const spent = validOrders.reduce((s, o) => s + o.total, 0)
+    const spent = u.totalSpent // captured payments net of refunds
     const lastOrder = u.orders.length
       ? u.orders.reduce((a, b) => (new Date(a.createdAt) > new Date(b.createdAt) ? a : b))
       : null
@@ -56,6 +57,8 @@ export default async function AdminCustomersPage({ searchParams }) {
       firstName: u.profile?.firstName || '',
       lastName: u.profile?.lastName || '',
       email: u.email,
+      tags: u.customerTags.map(t => t.tag),
+      hasAccount: !!u.passwordHash,
       createdAt: u.createdAt,
       orderCount: validOrders.length,
       totalSpent: spent,

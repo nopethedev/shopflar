@@ -42,9 +42,13 @@ export default async function AdminProductsPage({ searchParams }) {
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Products</h1>
           <p className="text-sm text-muted-foreground mt-1">{total} product{total !== 1 ? 's' : ''} in catalog</p>
         </div>
-        <Button asChild>
-          <Link href="/admin/products/new"><Plus className="h-4 w-4 mr-2" /> New Product</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <a href="/api/admin/export?type=products" className="sf-btn sf-btn-secondary">Export CSV</a>
+          <Link href="/admin/data?type=products" className="sf-btn sf-btn-secondary">Import</Link>
+          <Button asChild>
+            <Link href="/admin/products/new"><Plus className="h-4 w-4 mr-2" /> New Product</Link>
+          </Button>
+        </div>
       </div>
 
       <AdminProductsTable products={products} total={total} page={page} limit={limit} search={search} />
