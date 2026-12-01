@@ -678,6 +678,17 @@ function UrlInput({ value, onChange, placeholder = '/products', className = '' }
   )
 }
 
+// Toolbar buttons for HtmlInput: static data so render never touches the textarea ref
+const HTML_TOOLS: { icon: typeof Bold, title: string, wrap?: [string, string, string?] }[] = [
+  { icon: Bold, title: 'Bold', wrap: ['<strong>', '</strong>'] },
+  { icon: Italic, title: 'Italic', wrap: ['<em>', '</em>'] },
+  { icon: Heading2, title: 'Heading 2', wrap: ['<h2>', '</h2>', 'Heading'] },
+  { icon: Heading3, title: 'Heading 3', wrap: ['<h3>', '</h3>', 'Heading'] },
+  { icon: List, title: 'Bulleted list', wrap: ['<ul>\n  <li>', '</li>\n</ul>', 'Item'] },
+  { icon: Quote, title: 'Quote', wrap: ['<blockquote>', '</blockquote>', 'Quote'] },
+  { icon: Link2, title: 'Link' }
+]
+
 // HTML textarea with a one-click formatting toolbar (wraps the selection)
 function HtmlInput({ value, onChange, rows = 6 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -700,21 +711,16 @@ function HtmlInput({ value, onChange, rows = 6 }) {
     if (href) wrap(`<a href="${href.replace(/"/g, '&quot;')}">`, '</a>', 'link text')
   }
 
-  const tools = [
-    { icon: Bold, title: 'Bold', run: () => wrap('<strong>', '</strong>') },
-    { icon: Italic, title: 'Italic', run: () => wrap('<em>', '</em>') },
-    { icon: Heading2, title: 'Heading 2', run: () => wrap('<h2>', '</h2>', 'Heading') },
-    { icon: Heading3, title: 'Heading 3', run: () => wrap('<h3>', '</h3>', 'Heading') },
-    { icon: List, title: 'Bulleted list', run: () => wrap('<ul>\n  <li>', '</li>\n</ul>', 'Item') },
-    { icon: Quote, title: 'Quote', run: () => wrap('<blockquote>', '</blockquote>', 'Quote') },
-    { icon: Link2, title: 'Link', run: link }
-  ]
+  const runTool = (t: typeof HTML_TOOLS[number]) => {
+    if (t.wrap) wrap(...t.wrap)
+    else link()
+  }
 
   return (
     <div className="rounded-md border border-input overflow-hidden focus-within:ring-2 focus-within:ring-ring/30">
       <div className="flex items-center gap-0.5 px-1.5 py-1 border-b border-input bg-muted/40">
-        {tools.map(t => (
-          <button key={t.title} type="button" title={t.title} aria-label={t.title} onMouseDown={(e) => e.preventDefault()} onClick={t.run}
+        {HTML_TOOLS.map(t => (
+          <button key={t.title} type="button" title={t.title} aria-label={t.title} onMouseDown={(e) => e.preventDefault()} onClick={() => runTool(t)}
             className="p-1.5 rounded hover:bg-background text-muted-foreground hover:text-foreground">
             <t.icon className="h-3.5 w-3.5" />
           </button>
